@@ -84,7 +84,7 @@ export function download(name: string, content: string, type: string) {
 
 export function exportWorkspace(data: Workspace) {
   return JSON.stringify({ format: 'lock-it-workspace', data: {
-    ...data, sync: [], conflicts: [], syncAccount: null, goalOutbox: [], schedulerObservedAt: null,
+    ...data, sync: [], conflicts: [], syncAccount: null, goalOutbox: [], schedulerObservedAt: null, piSync: null,
   } }, null, 2)
 }
 
@@ -101,7 +101,7 @@ export function importWorkspace(text: string) {
     || data.plans.some((plan) => new Set(plan.commitments.map((item) => item.taskId)).size !== plan.commitments.length)) {
     throw new Error('This backup contains duplicate records.')
   }
-  return { ...data, syncAccount: null, sync: [], conflicts: [], goalOutbox: [], schedulerObservedAt: null,
+  return { ...data, syncAccount: null, sync: [], conflicts: [], goalOutbox: [], schedulerObservedAt: null, piSync: null,
     notifications: data.notifications.map((notice) => validNotificationPath(notice.path) ? notice : { ...notice, path: '/' }) }
 }
 

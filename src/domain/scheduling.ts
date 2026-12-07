@@ -64,6 +64,10 @@ export interface SchedulerObservation {
   reopening?: boolean
 }
 
+export function schedulerWasInterrupted(now: number, { lastAt, reopening }: SchedulerObservation) {
+  return reopening || lastAt === null || now < lastAt || now - lastAt > heartbeatTolerance
+}
+
 function scheduledForDay(day: string, prefs: Preferences, tasks: Task[], plan: Plan | undefined) {
   if (plan?.kind === 'rest') return []
   const policy = plan ? { ...prefs, zone: plan.zone, schedule: plan.schedule ?? prefs.schedule } : prefs
@@ -96,7 +100,7 @@ export function liveChecks(workspace: Workspace, now: number, observation?: Sche
     }
   }
   const previous = observation?.lastAt ?? null
-  const interrupted = observation && (observation.reopening || previous === null || now < previous || now - previous > heartbeatTolerance)
+  const interrupted = observation && schedulerWasInterrupted(now, observation)
   const activeIds = new Set<string>()
   const existing = new Map(workspace.checks.map((check) => [check.id, check]))
   const pausedUntil = prefs.schedule.pauseUntil ? instant(prefs.schedule.pauseUntil) : 0

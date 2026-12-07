@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod database;
+mod pi_sync;
 
 use reqwest::{redirect::Policy, Url};
 use serde::Serialize;
@@ -117,13 +118,22 @@ fn notification_permission(app: &AppHandle) -> (&'static str, Option<String>) {
         core::HSTRING,
         UI::Notifications::{NotificationSetting, ToastNotificationManager},
     };
-    match ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(
+    let notifier = match ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(
         app.config().identifier.as_str(),
-    ))
-    .and_then(|notifier| notifier.Setting())
-    {
+    )) {
+        Ok(notifier) => notifier,
+        Err(err) => {
+            return (
+                "unavailable",
+                Some(format!("0x{:08X}", err.code().0 as u32)),
+            )
+        }
+    };
+    match notifier.Setting() {
         Ok(NotificationSetting::Enabled) => ("enabled", None),
         Ok(_) => ("disabled", None),
+        // Windows may not create an app's settings record until it first accepts a toast.
+        Err(err) if err.code().0 as u32 == 0x80070490 => ("not-requested", None),
         Err(err) => (
             "unavailable",
             Some(format!("0x{:08X}", err.code().0 as u32)),
@@ -292,7 +302,7 @@ fn notify_desktop(app: AppHandle, title: String, body: String, path: String) -> 
     }
     #[cfg(windows)]
     {
-        if notification_permission(&app).0 != "enabled" {
+        if !matches!(notification_permission(&app).0, "enabled" | "not-requested") {
             return Err("Windows notifications are unavailable or turned off.".into());
         }
         let handle = app.clone();
@@ -304,7 +314,15 @@ fn notify_desktop(app: AppHandle, title: String, body: String, path: String) -> 
                 Ok(())
             })
             .show()
-            .map_err(|_| "Windows could not show the notification".into())
+            .map_err(|err| match err {
+                tauri_winrt_notification::Error::Os(error) => format!(
+                    "Windows rejected the notification (0x{:08X}).",
+                    error.code().0 as u32
+                ),
+                tauri_winrt_notification::Error::Io(_) => {
+                    "Windows could not prepare the notification.".into()
+                }
+            })
     }
     #[cfg(not(windows))]
     app.notification()
@@ -404,6 +422,10 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             read_workspace,
             write_workspace,
+            pi_sync::pi_request,
+            pi_sync::pi_store_credential,
+            pi_sync::pi_forget_credential,
+            pi_sync::pi_backup_workspace,
             set_minimize_to_tray,
             set_quick_add,
             desktop_status,

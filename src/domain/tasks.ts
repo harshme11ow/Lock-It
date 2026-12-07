@@ -1,5 +1,5 @@
 import { addDays, atLocal, daysApart, localDay, weekday } from './calendar'
-import { blankTask, instant, iso, newId, taskInputSchema, type Plan, type Task, type TaskInput, type TaskState, type Workspace } from './model'
+import { blankTask, instant, iso, newId, stableId, taskInputSchema, type Plan, type Task, type TaskInput, type TaskState, type Workspace } from './model'
 import { recordScores } from './scoring'
 
 export interface TaskRepository {
@@ -36,7 +36,7 @@ export function planDay(workspace: Workspace, day: string, now: number, kind: Pl
   recordScores(workspace, now, { reason: kind === 'rest' ? 'Rest day recorded' : 'Daily plan locked' })
 }
 
-export function saveTask(workspace: Workspace, input: TaskInput, now: number, existingId?: string, seriesId?: string): Task {
+export function saveTask(workspace: Workspace, input: TaskInput, now: number, existingId?: string, seriesId?: string, occurrenceId?: string): Task {
   const clean = taskInputSchema.parse(input)
   const before = workspace.tasks.find((task) => task.id === existingId)
   if (existingId && (!before || before.deletedAt)) throw new Error('This task is no longer available.')
@@ -49,21 +49,21 @@ export function saveTask(workspace: Workspace, input: TaskInput, now: number, ex
     updateTask(workspace, before.id, 'Rescheduled', now, 'Moved to ' + clean.day)
     return saveTask(workspace, clean, now, undefined, before.seriesId ?? undefined)
   }
-  const id = existingId ?? newId()
+  const id = existingId ?? occurrenceId ?? newId()
   const task: Task = {
     ...clean, id, status: before?.status ?? 'Planned', completedAt: before?.completedAt ?? null,
     completionNotes: before?.completionNotes ?? '', deletedAt: null, order: before?.order ?? now,
     seriesId: clean.recurrence === 'none' ? null : seriesId ?? before?.seriesId ?? id,
   }
-  persistTask(workspace, before ?? null, task, now, before ? 'updated' : 'created', '')
+  persistTask(workspace, before ?? null, task, now, before ? 'updated' : 'created', '', occurrenceId)
   return task
 }
 
-function persistTask(workspace: Workspace, before: Task | null, after: Task, now: number, kind: Workspace['taskEvents'][number]['kind'], reason: string) {
+function persistTask(workspace: Workspace, before: Task | null, after: Task, now: number, kind: Workspace['taskEvents'][number]['kind'], reason: string, eventId: string = newId()) {
   const index = workspace.tasks.findIndex((task) => task.id === after.id)
   if (index < 0) workspace.tasks.push(after)
   else workspace.tasks[index] = after
-  workspace.taskEvents.push({ id: newId(), taskId: after.id, at: iso(now), kind, before, after, reason })
+  workspace.taskEvents.push({ id: eventId, taskId: after.id, at: iso(now), kind, before, after, reason })
 }
 
 export function updateTask(workspace: Workspace, id: string, status: TaskState, now: number, reason = '', remove = false) {
@@ -109,8 +109,9 @@ export function expandRecurring(workspace: Workspace, through: string, now: numb
     for (; day <= through; day = addDays(day, 1)) {
       if (origin.recurrence === 'weekdays' && [0, 6].includes(weekday(day))) continue
       if (origin.recurrence === 'weekly' && daysApart(origin.day, day) % 7 !== 0) continue
+      if (workspace.tasks.some((item) => item.seriesId === id && item.day === day)) continue
       const input = { ...origin, day, subtasks: origin.subtasks.map((item) => ({ ...item, done: false })) }
-      saveTask(workspace, input, now, undefined, id)
+      saveTask(workspace, input, atLocal(day, '00:00', workspace.preferences.zone), undefined, id, stableId(id, day))
     }
   }
 }

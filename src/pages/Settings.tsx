@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
+import { useLocation } from 'react-router-dom'
 import { Bell, Bot, Database, Download, HardDrive, Settings2, ShieldCheck } from 'lucide-react'
 import { useWorkspace } from '../app/workspace'
 import { Button, ErrorText, Field, Heading, Modal, PanelTitle } from '../components/ui'
+import { PiSyncSettings } from '../components/PiSyncSettings'
 import { defaultPreferences, emptyWorkspace, instant, iso, preferencesSchema, tones, type Preferences } from '../domain/model'
 import { atLocal, localDay, localTime } from '../domain/calendar'
 import { csv, download, exportWorkspace, importWorkspace } from '../services/database'
@@ -92,6 +94,10 @@ export function Onboarding({ close }: { close: () => void }) {
 
 export default function Settings() {
   const { data, mode, load, mutate } = useWorkspace()
+  const { hash } = useLocation()
+  useEffect(() => {
+    if (hash === '#synchronization') document.getElementById('synchronization')?.scrollIntoView()
+  }, [hash])
   const [prefs, setPrefs] = useState(() => structuredClone(data.preferences!))
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -239,20 +245,22 @@ export default function Settings() {
         </details>
         <p className="muted">Built-in coaching remains available offline and handles response validation when Ollama is unavailable.</p>
       </section>
+      <PiSyncSettings />
       <section className="panel padded-panel form-stack"><PanelTitle title="Desktop diagnostics" icon={<HardDrive size={17} />} />
         <dl className="diagnostics-grid">
           <div><dt>Workspace storage</dt><dd>{desktop ? 'SQLite' : 'IndexedDB preview'}</dd></div>
-          <div><dt>Version</dt><dd>{native?.version ?? '0.2.0'}</dd></div>
+          <div><dt>Version</dt><dd>{native?.version ?? '0.3.0'}</dd></div>
           <div><dt>Scheduler last saved</dt><dd>{data.schedulerObservedAt ? new Date(data.schedulerObservedAt).toLocaleString() : '—'}</dd></div>
           {desktop && <><div><dt>Tray behavior</dt><dd>{native?.tray ? 'Keep running in tray' : 'Close to quit'}</dd></div>
-            <div><dt>System notification permission</dt><dd>{native?.notificationPermission ?? 'unavailable'}{native?.notificationError ? ' · ' + native.notificationError : ''}</dd></div>
+            <div><dt>System notification permission</dt><dd>{native?.notificationPermission === 'not-requested' ? 'No toast sent yet' : native?.notificationPermission ?? 'unavailable'}{native?.notificationError ? ' · ' + native.notificationError : ''}</dd></div>
             <div><dt>Quick-add shortcut</dt><dd>{native?.quickAddRegistered ? 'Registered' : 'Off or unavailable'}</dd></div></>}
         </dl>
         {desktop && <div className="button-row">
           <Button tone="secondary" onClick={() => void desktopStatus().then(setNative).catch(() => setError('Could not read desktop status.'))}>Refresh desktop status</Button>
           <Button tone="secondary" onClick={() => {
             void systemNotifications.notify('Lock It test notification', 'Select this notification to open Check-Ins.', '/check-ins')
-              .then(() => setNotice('Test notification sent.')).catch(() => setError('Windows did not accept the test notification.'))
+              .then(async () => { setNotice('Test notification sent.'); setNative(await desktopStatus()) })
+              .catch((err: unknown) => setError(typeof err === 'string' ? err : 'Windows did not accept the test notification.'))
           }}>Send test notification</Button>
           <Button tone="quiet" onClick={() => void quitDesktop()}>Quit Lock It</Button>
         </div>}
@@ -260,7 +268,7 @@ export default function Settings() {
       <section className="panel padded-panel form-stack"><PanelTitle title="Data and privacy" icon={<Database size={17} />} />
         <p className="muted"><ShieldCheck size={15} /> Export a backup before restoring another workspace. Backups contain private notes.</p>
         <div className="button-row"><Button tone="secondary" onClick={() => download('lock-it-backup.json', exportWorkspace(data), 'application/json')}><Download size={16} /> Export JSON backup</Button><Button tone="secondary" onClick={() => exportCsv('tasks')}>Export task CSV</Button><Button tone="secondary" onClick={() => exportCsv('scores')}>Export score CSV</Button></div>
-        <Field label="Restore from a Lock It backup"><input type="file" accept=".json,application/json" onChange={async (event) => {
+        <Field label="Restore from a Lock It backup" hint={data.piSync ? 'Disconnect HarshyPi before restoring a workspace.' : undefined}><input type="file" accept=".json,application/json" disabled={Boolean(data.piSync)} onChange={async (event) => {
           const file = event.target.files?.[0]
           event.target.value = ''
           if (!file) return

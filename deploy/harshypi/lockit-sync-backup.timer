@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily Lock It database backup
+
+[Timer]
+OnCalendar=*-*-* 04:25
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

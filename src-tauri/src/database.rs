@@ -26,6 +26,7 @@ const COLLECTIONS: &[(&str, &str)] = &[
 const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/001_workspace.sql"),
     include_str!("../migrations/002_scheduler_coach.sql"),
+    include_str!("../migrations/003_pi_sync.sql"),
 ];
 
 #[derive(Serialize)]
@@ -63,7 +64,7 @@ pub fn read(db: &mut Connection, mode: &str) -> Result<Workspace, String> {
     let tx = db.transaction().map_err(|_| "storage unavailable")?;
     let header = tx
         .query_row(
-            "SELECT revision, version, preferences, sync_account, scheduler_observed_at, coach_observations FROM workspace WHERE mode = ?1",
+            "SELECT revision, version, preferences, sync_account, scheduler_observed_at, coach_observations, pi_sync FROM workspace WHERE mode = ?1",
             [mode],
             |row| {
                 Ok((
@@ -73,12 +74,13 @@ pub fn read(db: &mut Connection, mode: &str) -> Result<Workspace, String> {
                     row.get::<_, Option<String>>(3)?,
                     row.get::<_, Option<String>>(4)?,
                     row.get::<_, String>(5)?,
+                    row.get::<_, Option<String>>(6)?,
                 ))
             },
         )
         .optional()
         .map_err(|_| "could not read workspace")?;
-    let Some((revision, version, preferences, account, observed, memory)) = header else {
+    let Some((revision, version, preferences, account, observed, memory, sync)) = header else {
         return Ok(Workspace {
             revision: 0,
             data: None,
@@ -90,9 +92,13 @@ pub fn read(db: &mut Connection, mode: &str) -> Result<Workspace, String> {
         .map_err(|_| "invalid workspace data")?;
     let memory =
         serde_json::from_str::<Value>(&memory).map_err(|_| "invalid coach observations")?;
+    let sync = sync
+        .map(|text| serde_json::from_str::<Value>(&text))
+        .transpose()
+        .map_err(|_| "invalid synchronization state")?;
     let mut data = json!({
         "version": version, "preferences": prefs, "syncAccount": account,
-        "schedulerObservedAt": observed, "coachMemory": memory
+        "schedulerObservedAt": observed, "coachMemory": memory, "piSync": sync
     });
     for (collection, _) in COLLECTIONS {
         data[*collection] = json!([]);
@@ -116,7 +122,7 @@ pub fn read(db: &mut Connection, mode: &str) -> Result<Workspace, String> {
 }
 
 pub fn save(db: &mut Connection, mode: &str, expected: u64, data: Value) -> Result<u64, String> {
-    if data["version"] != 1 || expected >= i64::MAX as u64 || data.to_string().len() > 40_000_000 {
+    if data["version"] != 1 || expected >= i64::MAX as u64 || data.to_string().len() > 80_000_000 {
         return Err("unsupported workspace format or size".into());
     }
     let tx = db
@@ -149,6 +155,12 @@ pub fn save(db: &mut Connection, mode: &str, expected: u64, data: Value) -> Resu
            coach_observations=excluded.coach_observations",
         params![mode, next, preferences, data["syncAccount"].as_str(), data["schedulerObservedAt"].as_str(), memory],
     ).map_err(|_| "could not save workspace header")?;
+    let pi_sync = (!data["piSync"].is_null()).then(|| data["piSync"].to_string());
+    tx.execute(
+        "UPDATE workspace SET pi_sync=?1 WHERE mode=?2 AND pi_sync IS NOT ?1",
+        params![pi_sync, mode],
+    )
+    .map_err(|_| "could not save synchronization state")?;
     for (collection, key) in COLLECTIONS {
         let items = data[*collection]
             .as_array()
@@ -205,15 +217,23 @@ mod tests {
             value[*collection] = json!([]);
         }
         value["tasks"] = json!([{"id":"first"}]);
+        value["piSync"] = json!({"cursor":{"core":4},"outbox":{"tasks:first":{"opId":"queued"}}});
         assert_eq!(save(&mut db, "personal", 0, value.clone()), Ok(1));
         assert_eq!(
             save(&mut db, "personal", 0, value.clone()),
             Err("revision conflict".into())
         );
         value["tasks"] = json!([{"id":"invalid"}, {"id":"invalid"}]);
+        value["piSync"] = json!({"cursor":{"core":5},"outbox":{}});
         assert!(save(&mut db, "personal", 1, value).is_err());
         let stored = read(&mut db, "personal").unwrap();
         assert_eq!(stored.revision, 1);
-        assert_eq!(stored.data.unwrap()["tasks"][0]["id"], "first");
+        let stored_data = stored.data.unwrap();
+        assert_eq!(stored_data["tasks"][0]["id"], "first");
+        assert_eq!(stored_data["piSync"]["cursor"]["core"], 4);
+        assert_eq!(
+            stored_data["piSync"]["outbox"]["tasks:first"]["opId"],
+            "queued"
+        );
     }
 }

@@ -11,7 +11,7 @@ export interface DesktopStatus {
   tray: boolean
   windowVisible: boolean
   quickAddRegistered: boolean
-  notificationPermission: 'enabled' | 'disabled' | 'unavailable'
+  notificationPermission: 'enabled' | 'disabled' | 'not-requested' | 'unavailable'
   notificationError: string | null
 }
 
@@ -22,7 +22,10 @@ export const quitDesktop = () => invoke<void>('quit_lock_it')
 export const systemNotifications: NotificationService = {
   async permitted() {
     if (!desktop) return false
-    if (navigator.userAgent.includes('Windows')) return (await desktopStatus()).notificationPermission === 'enabled'
+    if (navigator.userAgent.includes('Windows')) {
+      const status = (await desktopStatus()).notificationPermission
+      return status === 'enabled' || status === 'not-requested'
+    }
     return isPermissionGranted()
   },
   async requestPermission() {

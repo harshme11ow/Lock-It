@@ -8,6 +8,12 @@ async function onboard(page: Page) {
   await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible()
 }
 
+async function replyToCoach(page: Page, text: string) {
+  const composer = page.getByRole('textbox', { name: 'Message the coach' })
+  await composer.fill(text)
+  await composer.press('Enter')
+}
+
 test('demo is labeled, navigable by keyboard, and fits a compact viewport', async ({ page }) => {
   await page.setViewportSize({ width: 420, height: 820 })
   await page.goto('/')
@@ -21,6 +27,51 @@ test('demo is labeled, navigable by keyboard, and fits a compact viewport', asyn
   await page.keyboard.press('Enter')
   await page.getByRole('link', { name: 'Focus Mode' }).click()
   await expect(page.getByRole('heading', { name: 'Focus Mode', exact: true })).toBeVisible()
+})
+
+test('animates startup, page changes, and overlays while preserving the planner date', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.goto('/')
+  const content = page.locator('.page-entry')
+  await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible()
+  await expect(content).toHaveCSS('animation-name', 'page-enter')
+  await page.getByRole('link', { name: 'My Tasks', exact: true }).click()
+  const plannerDate = page.getByLabel('Planner date')
+  await plannerDate.fill('2025-02-20')
+  await expect(content).toHaveCSS('animation-name', 'page-enter')
+
+  await page.evaluate(() => { window.location.hash = '/tasks?new=1' })
+  await expect(page.getByRole('dialog', { name: 'New task' })).toHaveCSS('animation-name', 'dialog-enter')
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(plannerDate).toHaveValue('2025-02-20')
+
+  await page.getByRole('button', { name: /^Notifications/ }).click()
+  await expect(page.locator('.notification-popover')).toHaveCSS('animation-name', 'popover-enter')
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('heading', { name: 'Notifications' })).toHaveCount(0)
+})
+
+test('respects reduced motion from the system and saved workspace preferences', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await onboard(page)
+  const content = page.locator('.page-entry')
+  await expect(content).toHaveCSS('animation-name', 'none')
+  await page.getByRole('button', { name: 'New task' }).click()
+  await expect(page.getByRole('dialog')).toHaveCSS('animation-name', 'none')
+  await page.keyboard.press('Escape')
+
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.getByRole('link', { name: 'Settings', exact: true }).click()
+  await page.getByLabel('Reduce motion').check()
+  await page.getByRole('button', { name: 'Save settings' }).click()
+  await expect(page.getByText('Settings saved.')).toBeVisible()
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible()
+  await expect(content).toHaveCSS('animation-name', 'none')
+  await page.getByRole('link', { name: 'My Tasks', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'My Tasks', exact: true })).toBeVisible()
+  await expect(content).toHaveCSS('animation-name', 'none')
 })
 
 test('creates, locks, reloads, and completes a personal commitment', async ({ page }) => {
@@ -46,19 +97,25 @@ test('creates, locks, reloads, and completes a personal commitment', async ({ pa
 })
 
 test('requires clarification, accepts a concrete response, and keeps the journal private', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   await onboard(page)
   await page.getByRole('link', { name: 'Check-Ins', exact: true }).click()
   await page.getByRole('button', { name: 'Check in now' }).click()
-  await page.getByRole('button', { name: 'Continue' }).click()
-  await page.getByLabel('What specifically did you accomplish?').fill('Yeah I did it.')
-  await page.getByRole('button', { name: 'Continue' }).click()
-  await page.getByRole('button', { name: 'Submit check-in' }).click()
-  await expect(page.getByText('Could you clarify?')).toBeVisible()
-  await page.getByLabel('What specifically did you accomplish?').fill('Solved two nodal circuits')
-  await page.getByLabel('How did it go? What outcome did you achieve?').fill('Verified the currents')
-  await page.getByRole('button', { name: 'Continue' }).click()
-  await page.getByLabel('What are you doing next?').fill('Practice mesh analysis')
-  await page.getByRole('button', { name: 'Submit clarification' }).click()
+  const transcript = page.getByRole('log', { name: 'Coach conversation' })
+  await expect(transcript.getByText('How did the commitment go?', { exact: true })).toBeVisible()
+  await replyToCoach(page, 'I finished')
+  await expect(transcript.getByText('What specifically did you accomplish?', { exact: true })).toBeVisible()
+  await replyToCoach(page, 'Yeah I did it.')
+  await expect(transcript.getByText('Could you clarify? What specifically did you accomplish?', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Close dialog' }).click()
+  await page.reload()
+  await page.getByRole('button', { name: 'Check in now' }).click()
+  await expect(transcript.getByText('Yeah I did it.', { exact: true })).toBeVisible()
+  await replyToCoach(page, 'Solved two nodal circuits')
+  await expect(transcript.getByText('What outcome did you achieve?', { exact: true })).toBeVisible()
+  await replyToCoach(page, 'Verified the currents')
+  await expect(transcript.getByText('What are you doing next?', { exact: true })).toBeVisible()
+  await replyToCoach(page, 'Practice mesh analysis')
   await expect(page.getByText('Check-in recorded')).toBeVisible()
   await page.getByRole('button', { name: 'Done' }).click()
   await page.getByRole('link', { name: 'Wellness', exact: true }).click()
@@ -69,6 +126,26 @@ test('requires clarification, accepts a concrete response, and keeps the journal
   await expect(page.getByText('500 mL', { exact: true })).toBeVisible()
   await page.getByRole('link', { name: 'Friends', exact: true }).click()
   await expect(page.getByText('Online workspace unavailable')).toBeVisible()
+})
+
+test('takes a recovery update through the composer and opens the recovery plan', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await onboard(page)
+  await page.getByRole('link', { name: 'Check-Ins', exact: true }).click()
+  await page.getByRole('button', { name: 'Check in now' }).click()
+  await replyToCoach(page, "I didn't get to it")
+  const log = page.getByRole('log', { name: 'Coach conversation' })
+  await expect(log.getByText('What prevented you from completing it?', { exact: true })).toBeVisible()
+  await replyToCoach(page, 'The lab ran overtime')
+  await expect(log.getByText('What did you accomplish instead, if anything?', { exact: true })).toBeVisible()
+  await replyToCoach(page, 'Nothing')
+  await expect(log.getByText('What is your specific recovery action?', { exact: true })).toBeVisible()
+  await replyToCoach(page, 'Solve the first circuit')
+  await expect(log.getByText('When will you start that action?', { exact: true })).toBeVisible()
+  await replyToCoach(page, 'In 45 minutes')
+  await page.getByRole('button', { name: 'Plan recovery' }).click()
+  await expect(page.getByLabel('What smaller action can you take?')).toHaveValue('Solve the first circuit')
+  await expect(page.getByLabel('What prevented completion?')).toHaveValue('The lab ran overtime')
 })
 
 test('persists a focus reflection and reports an invalid backup', async ({ page }) => {

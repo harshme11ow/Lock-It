@@ -7,5 +7,8 @@
 - Use the separate native QA app IDs for installer and upgrade tests. Seed synthetic data and keep the personal installation and SQLite profile out of test automation.
 - Test schedule changes with injected clocks, including skipped grace windows and repeated reconciliation. An unavailable runtime must not create a check-in deduction.
 - Keep model diagnostics free of prompts and responses. Canonical plan sync projects only the fields in the private manifest contract.
+- Keep HarshyPi sync state atomic with the local workspace. Preserve accepted operation receipts, tombstones, and per-scope cursors. Regenerate the protocol schema when wire models change.
+- Keep sensitive scopes opt-in. Keep Windows device credentials in Credential Manager and protect the separate Supabase and HarshyPi sync paths from simultaneous activation.
+- Audit HarshyPi and capture the existing private routes, resource headroom, service health, and timers before deployment. Deploy only the dedicated Lock It service and route.
 - Run `npm run check`, `npm test`, and affected Playwright flows. Check desktop changes through Cargo on a supported toolchain.
 - Do not deploy or modify an external database without approval.

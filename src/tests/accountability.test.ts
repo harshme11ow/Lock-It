@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { addDays, atLocal, localDay, localTime } from '../domain/calendar'
 import { confirmRecovery, openCheck, saveResponse } from '../domain/checkins'
 import { blankTask, defaultPreferences, emptyWorkspace, iso, type Answers } from '../domain/model'
-import { liveChecks, makeCheck, scheduler, snoozeCheck } from '../domain/scheduling'
+import { liveChecks, makeCheck, scheduler, schedulerWasInterrupted, snoozeCheck } from '../domain/scheduling'
 import { nativeBatch, queueNotifications, validNotificationPath } from '../domain/notifications'
 import { excuseHistoricalCommitment, recordScores, scoreEngine } from '../domain/scoring'
 import { expandRecurring, planDay, saveTask, taskDisplayStatus, updateTask } from '../domain/tasks'
@@ -202,6 +202,18 @@ describe('calendar scheduling', () => {
     recordScores(data, midnight + 100)
     expect(data.scores[0]).toMatchObject({ value: 98, penalty: 2, finalAt: iso(clock('00:00', addDays(day, 1))) })
     expect(data.scoreEvents.filter((event) => event.before === 100 && event.after === 98)).toHaveLength(1)
+  })
+  it('reconciles the missed grace before a first action can finalize the day after downtime', () => {
+    const data = locked(1, 1, ['10:00'])
+    const lastAt = clock('10:01')
+    liveChecks(data, lastAt, { lastAt: clock('10:00') })
+    const resumed = clock('08:10', addDays(day, 1))
+    const observation = { lastAt }
+    expect(schedulerWasInterrupted(resumed, observation)).toBe(true)
+    liveChecks(data, resumed, observation)
+    updateTask(data, data.tasks[0].id, 'Completed', resumed, 'Updated notes after resume')
+    expect(data.scores[0]).toMatchObject({ value: 100, penalty: 0, finalAt: iso(clock('00:00', addDays(day, 1))) })
+    expect(data.scoreEvents.some((event) => event?.after === 98)).toBe(false)
   })
   it('keeps a committed day on its original timezone and ignores later reminder edits', () => {
     const data = locked(1, 1, ['10:00'])

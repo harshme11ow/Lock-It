@@ -1,0 +1,37 @@
+[Unit]
+Description=Lock It private workspace synchronization
+After=network.target
+
+[Service]
+Type=simple
+User=lockit-sync
+Group=lockit-sync
+StateDirectory=lock-it
+StateDirectoryMode=0700
+WorkingDirectory=/opt/lock-it-sync
+Environment=LOCK_IT_PORT=8789
+EnvironmentFile=-/etc/default/lockit-sync
+ExecStart=/usr/bin/python3 -IB /opt/lock-it-sync/server.py --db /var/lib/lock-it/sync.sqlite3 serve --port $LOCK_IT_PORT
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET
+RestrictSUIDSGID=true
+CapabilityBoundingSet=
+TasksMax=12
+Nice=10
+CPUWeight=15
+IOWeight=20
+LogRateLimitIntervalSec=1min
+LogRateLimitBurst=10
+
+[Install]
+WantedBy=multi-user.target

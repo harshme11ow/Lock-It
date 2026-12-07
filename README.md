@@ -12,7 +12,7 @@ npm.cmd run dev
 npm.cmd run tauri dev
 ```
 
-The Vite app includes a browser preview backed by IndexedDB. Tauri uses SQLite in its application data directory. The two stores are separate. Choose **Explore demo** on the welcome screen to see sample data.
+The Vite browser preview uses IndexedDB. Tauri uses SQLite in its application data directory. First launch opens the labeled demo. Choose **Start my workspace** to create a personal workspace.
 
 ```powershell
 npm.cmd run check
@@ -38,3 +38,7 @@ To configure the online workspace, copy `.env.example` to `.env.local`, use a Su
 - [Implementation roadmap](docs/ROADMAP.md)
 - [Daily accountability sync design](docs/SYNCHRONIZATION.md)
 - [Changelog](CHANGELOG.md)
+- [HarshyPi sync architecture](docs/SYNC_ARCHITECTURE.md)
+- [HarshyPi deployment, enrollment, backup, and rollback](docs/HOMELAB_DEPLOYMENT.md)
+- [Sync security](docs/SECURITY.md)
+- [Sync troubleshooting](docs/TROUBLESHOOTING.md)

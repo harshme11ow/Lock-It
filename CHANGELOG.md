@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.0
+
+- Added private HarshyPi synchronization with durable offline uploads, incremental downloads, device enrollment, conflict review, and opt-in private records.
+- Added a lightweight, standalone SQLite sync service with versioned validation, per-device credentials, backup rotation, and systemd deployment units.
+
+## 0.2.2
+
+- Added short transitions for startup, page changes, and overlays. The animations respect Windows and Lock It reduced-motion preferences.
+
+## 0.2.1
+
+- Replaced the check-in form with a chat. The coach types one question at a time, follows up on vague answers, and keeps the conversation available when reopened.
+
 ## 0.2.0
 
 - Hardened check-in recovery across restarts, clock changes and unavailable windows. Persisted delivery observations and locked schedule snapshots keep deductions attributable to time the app could observe.

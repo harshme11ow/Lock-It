@@ -1,0 +1,25 @@
+[Unit]
+Description=Verify and back up the Lock It synchronization database
+
+[Service]
+Type=oneshot
+User=lockit-sync
+Group=lockit-sync
+StateDirectory=lock-it
+StateDirectoryMode=0700
+Environment=LOCK_IT_BACKUP_KEEP=14
+EnvironmentFile=-/etc/default/lockit-sync
+ExecStart=/usr/bin/python3 -IB /opt/lock-it-sync/server.py --db /var/lib/lock-it/sync.sqlite3 backup /var/lib/lock-it/backups --keep $LOCK_IT_BACKUP_KEEP
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateNetwork=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateDevices=true
+CapabilityBoundingSet=
+Nice=15
+CPUWeight=10
+IOWeight=10
+LogRateLimitIntervalSec=1min
+LogRateLimitBurst=5

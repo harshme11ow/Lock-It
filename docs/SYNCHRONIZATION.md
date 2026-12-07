@@ -1,5 +1,7 @@
 # Canonical accountability sync design
 
+This document describes the Supabase manifest foundation. The Windows app's [HarshyPi personal synchronization](SYNC_ARCHITECTURE.md) implements the separate cross-device protocol.
+
 v0.2 ships the private daily-plan manifest and server compare-and-set foundation. The application still uses its existing opt-in task sync, and accountability data stays local. PostgreSQL tests cover replay, conflicts, locked commitments, and cross-account isolation. The new endpoint is dormant in the desktop app while full two-client reconciliation is developed.
 
 ## First canonical record

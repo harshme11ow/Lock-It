@@ -3,6 +3,7 @@ import { penaltyDeadline } from './scheduling'
 import { rememberObservation } from './coachContext'
 
 export const policyVersion = 1
+export const checkPenaltyId = (checkId: string) => 'penalty:' + checkId
 export interface ScoreEngine {
   calculate(workspace: Workspace, day: string, now: number): DailyScore
 }
@@ -81,8 +82,9 @@ function updateScore(workspace: Workspace, plan: Plan, index: number, now: numbe
       && penaltyDeadline(entry) <= now) : undefined
     const missedTask = score.missed > (previous?.missed ?? 0) ? plan.commitments.find((entry) =>
       instant(entry.dueAt) <= now && !workspace.tasks.find((task) => task.id === entry.taskId)?.completedAt) : undefined
-    workspace.scoreEvents.push({
-      id: newId(), day: plan.day, at: score.finalAt ?? iso(now),
+    const eventId = score.finalAt ? 'final:' + plan.day : check ? checkPenaltyId(check.id) : newId()
+    if (!workspace.scoreEvents.some((event) => event.id === eventId)) workspace.scoreEvents.push({
+      id: eventId, day: plan.day, at: score.finalAt ?? (check ? iso(penaltyDeadline(check)) : iso(now)),
       before: previous?.value ?? null, after: score.value, version: policyVersion,
       taskId: cause?.taskId ?? missedTask?.taskId ?? null, checkId: cause?.checkId ?? check?.id ?? null,
       cause: score.finalAt ? 'Day finalized' : cause?.reason

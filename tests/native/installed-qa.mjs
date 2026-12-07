@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
+import { createServer as createHttpServer } from 'node:http'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -12,7 +13,8 @@ if (process.platform !== 'win32' || !['seed', 'upgrade', 'fresh'].includes(phase
   throw new Error('Run on Windows with a separate Lock It QA installer and choose seed, upgrade, or fresh.')
 }
 const appPath = join(process.env.LOCALAPPDATA, phase === 'fresh' ? 'Lock It QA Fresh' : 'Lock It QA', 'lock-it.exe')
-const profile = join(process.env.APPDATA, phase === 'fresh' ? 'com.lockit.accountability.qa.fresh' : 'com.lockit.accountability.qa')
+const identity = phase === 'fresh' ? 'com.lockit.accountability.qa.fresh' : 'com.lockit.accountability.qa'
+const profile = join(process.env.APPDATA, identity)
 const fixtureTitle = 'QA fixture – verify across versions'
 const winPS = (command) => execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command],
   { windowsHide: true, encoding: 'utf8' }).trim()
@@ -94,13 +96,63 @@ if ($run) { [bool]($run.'Lock It QA' -like ('*' + (Join-Path $env:LOCALAPPDATA '
 
 function toastInHistory() {
   try {
-    return winPS(`$ErrorActionPreference='Stop'
-$history = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime]::History.GetHistory('com.lockit.accountability.qa')
-@($history | Where-Object { $_.Content.GetXml() -match 'Lock It test notification' }).Count`)
-  } catch { return null }
+    return Number(winPS(`$ErrorActionPreference='Stop'
+$history = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime]::History.GetHistory('${identity}')
+@($history | Where-Object { $_.Content.GetXml() -match 'Lock It test notification' }).Count`))
+  } catch { return 0 }
 }
 
 const status = (page) => page.evaluate(() => window.__TAURI_INTERNALS__.invoke('desktop_status'))
+
+async function ollamaTransportChecks(page) {
+  let hold = false
+  let waiting = false
+  let disconnected = false
+  const server = createHttpServer((request, response) => {
+    if (request.url !== '/api/tags') { response.writeHead(404).end(); return }
+    if (hold) {
+      waiting = true
+      response.on('close', () => { disconnected = true })
+      return
+    }
+    response.writeHead(200, { 'Content-Type': 'application/json' })
+    response.end('{"models":[{"name":"qa-local-fixture:1"}]}')
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  try {
+    await page.getByLabel('Coach provider').selectOption('ollama')
+    await page.getByLabel('Server URL').fill('http://127.0.0.1:' + server.address().port)
+    await page.getByLabel('Model', { exact: true }).fill('qa-local-fixture:1')
+    await page.getByRole('button', { name: 'Test connection' }).click()
+    await expect(page.getByText('Connected. 1 installed models.', { exact: true })).toBeVisible()
+    hold = true
+    await page.getByRole('button', { name: 'Test connection' }).click()
+    await expect.poll(() => waiting).toBe(true)
+    await page.getByRole('button', { name: 'Cancel test' }).click()
+    await expect(page.getByText('Connection test cancelled.', { exact: true })).toBeVisible()
+    await expect.poll(() => disconnected).toBe(true)
+    await page.getByLabel('Coach provider').selectOption('rules')
+    console.log('PASS installed Rust Ollama transport reached and cancelled a request to a local HTTP fixture; no model was used')
+  } finally {
+    server.closeAllConnections()
+    await new Promise((resolve) => server.close(resolve))
+  }
+}
+
+async function notificationChecks(page) {
+  const { notificationPermission, notificationError } = await status(page)
+  console.log('Windows toast permission: ' + notificationPermission + (notificationError ? ' (' + notificationError + ')' : ''))
+  if (notificationPermission !== 'enabled' && notificationPermission !== 'not-requested') {
+    console.log('SKIP Windows delivery because the notification broker did not allow it.')
+    return
+  }
+  const previous = toastInHistory()
+  await page.getByRole('button', { name: 'Send test notification' }).click()
+  await expect(page.getByText('Test notification sent.', { exact: true })).toBeVisible()
+  await expect.poll(async () => (await status(page)).notificationPermission).toBe('enabled')
+  if (previous === 0) await expect.poll(toastInHistory).toBeGreaterThan(0)
+  console.log('PASS Windows accepted the installed app toast and the matching toast is in notification history')
+}
 
 async function desktopChecks(host) {
   const { page } = host
@@ -119,15 +171,7 @@ async function desktopChecks(host) {
   await expect.poll(qaAutostartRegistered).toBe(false)
   console.log('PASS toggled only the QA current-user launch-at-login entry')
 
-  const state = await status(page)
-  console.log('Windows toast permission: ' + state.notificationPermission + (state.notificationError ? ' (' + state.notificationError + ')' : ''))
-  if (state.notificationPermission === 'enabled') {
-    await page.getByRole('button', { name: 'Send test notification' }).click()
-    await expect(page.getByText('Test notification sent.', { exact: true })).toBeVisible()
-    const history = toastInHistory()
-    console.log(history && Number(history) > 0 ? 'PASS matching toast visible in Windows notification history'
-      : 'PASS Windows accepted toast; history inspection did not confirm display')
-  }
+  await notificationChecks(page)
 
   const tray = page.getByLabel('Keep Lock It in the tray when minimized or closed')
   const shortcut = page.getByLabel('Global quick-add shortcut (Ctrl+Alt+Shift+L)')
@@ -138,6 +182,12 @@ async function desktopChecks(host) {
   assert.equal(await stopGracefully(host.child), true)
   await expect.poll(async () => (await status(page)).windowVisible).toBe(false)
   assert.equal(host.child.exitCode, null)
+  const heartbeat = () => page.evaluate(async () => {
+    const workspace = await window.__TAURI_INTERNALS__.invoke('read_workspace', { mode: 'personal' })
+    return workspace.data.schedulerObservedAt
+  })
+  const lastObservation = await heartbeat()
+  await expect.poll(heartbeat, { timeout: 75_000, intervals: [1000, 4000] }).not.toBe(lastObservation)
   const second = spawn(appPath, { env: host.env, stdio: 'ignore' })
   try {
     await expect.poll(async () => (await status(page)).windowVisible).toBe(true)
@@ -147,7 +197,7 @@ async function desktopChecks(host) {
   await shortcut.uncheck()
   await page.getByRole('button', { name: 'Save settings' }).click()
   await expect.poll(async () => (await status(page)).tray).toBe(false)
-  console.log('PASS registered quick-add, closing hid the window in the tray, and a second launch reopened the existing window')
+  console.log('PASS registered quick-add; scheduler persisted in the tray; a second launch reopened the existing window')
 }
 
 let host = await launch()
@@ -166,7 +216,12 @@ try {
     await page.getByRole('button', { name: 'Pause' }).click()
     await expect(page.getByText('Paused', { exact: true })).toBeVisible()
     console.log('PASS first launch, accountless onboarding and native IPC')
-    if (phase === 'fresh') assert.equal((await status(page)).version, '0.2.0')
+    if (phase === 'fresh') {
+      assert.equal((await status(page)).version, '0.2.0')
+      await page.getByRole('link', { name: 'Settings', exact: true }).click()
+      await notificationChecks(page)
+      await ollamaTransportChecks(page)
+    }
   } else {
     await expect(page.getByRole('link', { name: fixtureTitle })).toBeVisible({ timeout: 12_000 })
     await page.getByRole('link', { name: 'Focus Mode', exact: true }).click()

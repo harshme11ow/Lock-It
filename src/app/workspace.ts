@@ -4,11 +4,12 @@ import { demoWorkspace } from '../domain/demo'
 import { elapsedFocus, finishFocus } from '../domain/focus'
 import { emptyWorkspace, instant, iso, newId, type Workspace } from '../domain/model'
 import { nativeBatch, queueNotifications } from '../domain/notifications'
-import { liveChecks, wakingWindow } from '../domain/scheduling'
+import { liveChecks, schedulerWasInterrupted, wakingWindow } from '../domain/scheduling'
 import { recordScores } from '../domain/scoring'
 import { expandRecurring } from '../domain/tasks'
 import { setQuickAdd, setTray, systemNotifications } from '../services/native'
 import { repository, RevisionConflict, type WorkspaceMode } from '../services/database'
+import { captureSyncChanges } from '../domain/piSync'
 
 type Mutation = (data: Workspace, now: number) => void
 interface WorkspaceStore {
@@ -18,7 +19,7 @@ interface WorkspaceStore {
   status: 'loading' | 'ready' | 'failed'
   error: string
   load: (mode?: WorkspaceMode) => Promise<void>
-  mutate: (change: Mutation, options?: { remote?: boolean; background?: boolean }) => Promise<boolean>
+  mutate: (change: Mutation, options?: { remote?: boolean; background?: boolean; piRemote?: boolean }) => Promise<boolean>
   tick: (force?: boolean) => void
   clearError: () => void
 }
@@ -32,12 +33,17 @@ function serial(work: () => Promise<void>) {
   return operations
 }
 
+function observationFor(data: Workspace) {
+  return { lastAt: lastObservation ?? (data.schedulerObservedAt ? instant(data.schedulerObservedAt) : null),
+    reopening: lastObservation === null }
+}
+
 function reconcile(data: Workspace, now: number) {
   if (!data.preferences) return
   expandRecurring(data, localDay(now, data.preferences.zone), now)
   const prior = data.schedulerObservedAt ? instant(data.schedulerObservedAt) : null
   const eventsBefore = data.scoreEvents.length
-  liveChecks(data, now, { lastAt: lastObservation ?? prior, reopening: lastObservation === null })
+  liveChecks(data, now, observationFor(data))
   recordScores(data, now)
   if (prior === null || now < prior || now - prior >= 60_000 || data.scoreEvents.length !== eventsBefore
     || data.checks.some((entry) => entry.servedAt === iso(now) || entry.recoveredAt === iso(now))) {
@@ -87,8 +93,20 @@ export const useWorkspace = create<WorkspaceStore>((set, get) => ({
       const now = state.mode === 'demo' ? state.now : Date.now()
       if (!options?.background) set({ error: '' })
       try {
+        // A task edit or response can finalize yesterday's score on the first action
+        // after resume. Adjust availability before those commands read its check-ins.
+        const observation = observationFor(data)
+        if (state.mode === 'personal' && !options?.background && !options?.piRemote && schedulerWasInterrupted(now, observation)) {
+          liveChecks(data, now, observation)
+        }
         change(data, now)
-        if (state.mode !== 'demo') reconcile(data, now)
+        if (state.mode === 'personal') {
+          if (data.syncAccount && data.piSync) throw new Error('Choose one personal workspace synchronization provider.')
+          if (!options?.piRemote) {
+            reconcile(data, now)
+            captureSyncChanges(state.data, data, now)
+          }
+        }
         if (data.syncAccount && !options?.remote && state.data.syncAccount === data.syncAccount) {
           const known = new Map(state.data.tasks.map((task) => [task.id, task]))
           for (const task of data.tasks) {
@@ -112,14 +130,18 @@ export const useWorkspace = create<WorkspaceStore>((set, get) => ({
               const known = new Set(state.data.notifications.map((entry) => entry.id))
               void systemNotifications.permitted().then(async (granted) => {
                 if (!granted) return
+                const sync = data.piSync
+                const otherDevice = sync?.enabled && sync.preferredReminder && sync.preferredReminder !== sync.deviceId
+                  && sync.lastSync && navigator.onLine && now - instant(sync.lastSync) < sync.interval * 4000
                 for (const notice of nativeBatch(data.notifications.filter((item) => !known.has(item.id)), now)) {
+                  if (otherDevice && notice.path.startsWith('/check-ins?')) continue
                   await systemNotifications.notify(notice.title, notice.body, notice.path).catch(() => undefined)
                 }
               }).catch(() => undefined)
             }
           }
         }
-        if (state.mode === 'personal' && data.preferences) lastObservation = now
+        if (state.mode === 'personal' && data.preferences && !options?.piRemote) lastObservation = now
         success = true
       } catch (error) {
         if (error instanceof RevisionConflict) {

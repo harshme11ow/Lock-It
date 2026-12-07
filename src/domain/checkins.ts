@@ -1,5 +1,5 @@
 import { localDay } from './calendar'
-import { answersSchema, type Answers, type Check, type Recovery, type Workspace, instant, iso, newId, recoverySchema } from './model'
+import { answersSchema, type Answers, type Check, type Recovery, type Workspace, instant, iso, newId, stableId, recoverySchema } from './model'
 import { makeCheck, snoozeCheck } from './scheduling'
 import { recordScores } from './scoring'
 import { updateTask } from './tasks'
@@ -52,7 +52,7 @@ export function deferCheck(workspace: Workspace, id: string, now: number) {
 export function confirmRecovery(workspace: Workspace, input: Omit<Recovery, 'id' | 'completedAt'>, now: number) {
   if (workspace.recovery.some((entry) => entry.checkId === input.checkId)) throw new Error('A recovery action already exists for this check-in.')
   if (instant(input.due) < instant(input.start) || instant(input.start) < now) throw new Error('Set a future start and a deadline at or after it.')
-  const recovery = recoverySchema.parse({ ...input, id: newId(), completedAt: null })
+  const recovery = recoverySchema.parse({ ...input, id: stableId('recovery', input.checkId), completedAt: null })
   workspace.recovery.push(recovery)
   const day = localDay(instant(recovery.due), workspace.preferences?.zone ?? 'UTC')
   workspace.checks.push(makeCheck('recovery:' + recovery.id, instant(recovery.due), day, { taskId: input.taskId, recoveryId: recovery.id }))

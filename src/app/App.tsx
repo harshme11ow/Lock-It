@@ -1,12 +1,13 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { Link, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
-import { Activity, Bell, CalendarDays, ChartNoAxesCombined, ChevronDown, CircleCheck, CircleHelp, CircleUserRound, CloudOff, Crosshair, HeartPulse, LayoutDashboard, ListTodo, Menu, MessageSquareCheck, Settings2, Target, UsersRound, X } from 'lucide-react'
+import { Activity, Bell, CalendarDays, ChartNoAxesCombined, ChevronDown, CircleCheck, CircleHelp, CircleUserRound, Cloud, CloudOff, Crosshair, HeartPulse, LayoutDashboard, ListTodo, Menu, MessageSquareCheck, Settings2, Target, UsersRound, X } from 'lucide-react'
 import { useWorkspace } from './workspace'
 import { defaultPreferences, instant } from '../domain/model'
 import { formatDay, formatTime, localDay } from '../domain/calendar'
 import { Button, Empty, Modal } from '../components/ui'
 import { refreshOnline, social, useOnline } from '../services/social'
 import { onNativeHeartbeat, onNativeNotification } from '../services/native'
+import { piSyncLabel, startPiSync, usePiConnection } from '../services/piSync'
 import { checkInPath, validNotificationPath } from '../domain/notifications'
 import { nextActionableCheck } from '../domain/scheduling'
 import Settings, { Onboarding } from '../pages/Settings'
@@ -46,6 +47,8 @@ export function App() {
   const location = useLocation()
   const navigate = useNavigate()
   const { session, phase, snapshot } = useOnline()
+  const piPhase = usePiConnection((state) => state.phase)
+  const piLabel = mode === 'personal' && data.piSync ? piSyncLabel(data.piSync, piPhase) : ''
   const account = mode === 'personal' ? session?.user.id : undefined
   const prefs = data.preferences ?? defaultPreferences()
   const day = localDay(now, prefs.zone)
@@ -65,6 +68,7 @@ export function App() {
       document.removeEventListener('visibilitychange', resume)
     }
   }, [load, tick])
+  useEffect(startPiSync, [])
   useEffect(() => onNativeNotification((path) => {
     if (validNotificationPath(path) || path === '/tasks?new=1') navigate(path)
   }), [navigate])
@@ -110,7 +114,7 @@ export function App() {
         </div>)}
       </nav>
       <div className="sidebar-bottom">
-        <div className="local-card"><span className="local-icon"><CloudOff size={17} /></span><div><strong>{data.syncAccount ? 'Task sync enabled' : 'Local workspace'}</strong><small>{data.syncAccount ? phase === 'connected' && account === data.syncAccount ? 'Connected' : 'Waiting for connection' : 'Your data stays here'}</small></div></div>
+        <div className="local-card"><span className="local-icon">{piLabel ? <Cloud size={17} /> : <CloudOff size={17} />}</span><div><strong>{piLabel ? 'HarshyPi workspace' : data.syncAccount ? 'Task sync enabled' : 'Local workspace'}</strong><small>{piLabel || (data.syncAccount ? phase === 'connected' && account === data.syncAccount ? 'Connected' : 'Waiting for connection' : 'Your data stays here')}</small></div></div>
         <Link className="help-link" to="/settings"><CircleHelp size={17} /> Workspace settings</Link>
       </div>
     </aside>
@@ -122,6 +126,9 @@ export function App() {
           {mode === 'demo' && <><span className="demo-tag"><span /> Demo mode</span><Button className="workspace-button" tone="secondary" onClick={() => void start()}>Start my workspace</Button></>}
           <Link className="top-metric" to="/" aria-label={score == null ? 'No daily score' : 'Daily score ' + Math.round(score) + '%'}><Activity size={15} /><span>{score == null ? 'Unrated' : Math.round(score) + '%'}</span></Link>
           <Link className="top-metric next-metric" to={next ? checkInPath(next.id) : '/check-ins'}><MessageSquareCheck size={15} /><span>{next ? instant(next.at) > now ? formatTime(next.at, prefs) : 'Check in now' : 'No check-in'}</span></Link>
+          {piLabel && <Link className="top-metric top-sync" to="/settings#synchronization" aria-label={piLabel + '. Open synchronization settings'} title={piLabel}>
+            {piPhase === 'offline' || piPhase === 'unavailable' ? <CloudOff size={16} /> : <Cloud size={16} />}<span>{piLabel}</span>
+          </Link>}
           <div className="top-divider" />
           <div className="notification-anchor">
             <button className="icon-button notification-button" aria-label={unread ? 'Notifications, ' + unread + ' unread' : 'Notifications'} aria-expanded={notifications} onClick={() => setNotifications(!notifications)}><Bell size={19} />{unread > 0 && <i />}</button>
@@ -146,20 +153,24 @@ export function App() {
       <main id="main-content" tabIndex={-1} className="main-content">
         {error && status !== 'failed' && <div className="error-banner" role="alert"><span>{error}</span><button className="icon-button" aria-label="Dismiss error" onClick={clearError}><X size={17} /></button></div>}
         {status === 'failed' ? <Empty title="Workspace unavailable"><p>{error}</p><Button onClick={() => void load()}>Retry</Button></Empty>
-          : status === 'loading' ? <div className="loading" role="status">Opening workspace…</div>
-          : mode === 'personal' && !data.preferences ? <div className="welcome panel"><img src="/lock.svg" width="52" height="52" alt="" /><h1>Welcome to Lock It</h1><p>Set up a private workspace for your daily commitments and check-ins.</p><div className="button-row"><Button onClick={() => setSetup(true)}>Set up workspace</Button><Button tone="secondary" onClick={() => void load('demo')}>Explore demo</Button></div></div>
-          : <Suspense fallback={<div className="loading" role="status">Loading…</div>}><Routes location={location}>
-            <Route path="/" element={<Overview />} />
-            <Route path="/tasks" element={<Tasks />} />
-            <Route path="/check-ins" element={<CheckIns />} />
-            <Route path="/analytics" element={<Analytics />} />
-            <Route path="/focus" element={<Focus />} />
-            <Route path="/wellness" element={<Wellness />} />
-            <Route path="/settings" element={<Settings />} />
-            <Route path="/friends" element={<Social key="friends" view="friends" />} />
-            <Route path="/goals" element={<Social key="goals" view="goals" />} />
-            <Route path="*" element={<Empty title="Page not found"><Link to="/">Return to overview</Link></Empty>} />
-          </Routes></Suspense>}
+          : status === 'loading' ? <div className="loading workspace-loading" role="status"><img src="/lock.svg" width="44" height="44" alt="" />Opening workspace…</div>
+          : mode === 'personal' && !data.preferences ? <div className="welcome panel page-entry"><img src="/lock.svg" width="52" height="52" alt="" /><h1>Welcome to Lock It</h1><p>Set up a private workspace for your daily commitments and check-ins.</p><div className="button-row"><Button onClick={() => setSetup(true)}>Set up workspace</Button><Button tone="secondary" onClick={() => void load('demo')}>Explore demo</Button></div></div>
+          : <Suspense fallback={<div className="loading route-loading" role="status">Loading…</div>}>
+            <div className="page-entry" key={location.pathname}>
+              <Routes location={location}>
+                <Route path="/" element={<Overview />} />
+                <Route path="/tasks" element={<Tasks />} />
+                <Route path="/check-ins" element={<CheckIns />} />
+                <Route path="/analytics" element={<Analytics />} />
+                <Route path="/focus" element={<Focus />} />
+                <Route path="/wellness" element={<Wellness />} />
+                <Route path="/settings" element={<Settings />} />
+                <Route path="/friends" element={<Social key="friends" view="friends" />} />
+                <Route path="/goals" element={<Social key="goals" view="goals" />} />
+                <Route path="*" element={<Empty title="Page not found"><Link to="/">Return to overview</Link></Empty>} />
+              </Routes>
+            </div>
+          </Suspense>}
       </main>
     </div>
     {setup && status === 'ready' && <Onboarding close={() => setSetup(false)} />}

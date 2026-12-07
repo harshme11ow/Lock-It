@@ -1,5 +1,7 @@
 # Storage and optional Supabase setup
 
+The [HarshyPi sync guide](SYNC_ARCHITECTURE.md) describes the personal provider and the separate SQLite database on the Pi. Local migration 003 saves its delivery queue and cursors atomically with workspace records.
+
 ## Local
 
 The desktop database is `lock-it.sqlite3` in Tauri's application data directory. On Windows the application identifier is `com.lockit.accountability`. The native repository enables foreign keys, WAL, a busy timeout, and SQLite migration versioning. A revision check protects each atomic write against concurrent stale readers. Migration 002 adds the scheduler observation timestamp and optional structured coach memory to the workspace header. Existing task, score, focus, and journal records remain in their original tables.

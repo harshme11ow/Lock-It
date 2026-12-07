@@ -1,13 +1,13 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { AlarmClock, ArrowRight, CalendarClock, Check as CheckIcon, Clock3, ListChecks, MessageSquareCheck, Plus, RotateCcw, Sparkles } from 'lucide-react'
+import { AlarmClock, CalendarClock, Check as CheckIcon, Clock3, ListChecks, MessageSquareCheck, Plus, RotateCcw, Sparkles } from 'lucide-react'
 import { useWorkspace } from '../app/workspace'
 import { Button, Empty, ErrorText, Field, Heading, Modal, PanelTitle } from '../components/ui'
 import { atLocal, formatDay, formatTime, localDay, localTime } from '../domain/calendar'
-import { confirmRecovery, deferCheck, openCheck, saveResponse } from '../domain/checkins'
-import { instant, iso, outcomes, type Answers, type Check } from '../domain/model'
-import { evaluateRules, optionalCoach, responseQuestions, withFallback } from '../services/ai'
-import { coachContext, rememberObservation } from '../domain/coachContext'
+import { confirmRecovery, deferCheck, openCheck } from '../domain/checkins'
+import { instant, iso, type Check } from '../domain/model'
+import { CheckInChat } from '../components/CheckInChat'
+import { rememberObservation } from '../domain/coachContext'
 import { checkRecoverableFor, penaltyDeadline } from '../domain/scheduling'
 
 function toLocal(value: string | null, zone: string) {
@@ -17,98 +17,6 @@ function toLocal(value: string | null, zone: string) {
 
 function asInstant(value: string, zone: string) {
   return value ? iso(atLocal(value.slice(0, 10), value.slice(11, 16), zone)) : ''
-}
-
-function ResponseForm({ check, close, recover }: { check: Check; close: () => void; recover: (check: Check) => void }) {
-  const { data, mutate } = useWorkspace()
-  const prefs = data.preferences!
-  const task = data.tasks.find((entry) => entry.id === check.taskId)
-  const commitment = coachContext(data, check).commitment
-  const [answers, setAnswers] = useState<Answers>(check.answers ?? { outcome: 'Completed', detail: '', result: '', next: '', when: '' })
-  const [markTask, mark] = useState(Boolean(task && !task.deletedAt && task.status !== 'Completed'))
-  const [followUp, setFollowUp] = useState(check.followUp)
-  const [feedback, setFeedback] = useState('')
-  const [review, setReview] = useState(false)
-  const [correction, setCorrection] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [coachBusy, setCoachBusy] = useState(false)
-  const [saved, setSaved] = useState(false)
-  const [error, setError] = useState('')
-  const [step, setStep] = useState(check.status === 'submitted' ? 2 : check.followUp ? 1 : 0)
-  const controller = useRef<AbortController | null>(null)
-  useEffect(() => () => controller.current?.abort(), [])
-  const questions = responseQuestions[answers.outcome]
-
-  async function submit() {
-    setError('')
-    const rules = evaluateRules(answers, prefs)
-    const override = review && correction.trim()
-    const clarification = override ? null : rules.followUpQuestion
-    setBusy(true)
-    const success = await mutate((draft, now) => saveResponse(draft, check.id, answers, clarification, now,
-      { markTask, correction: override || undefined }))
-    setBusy(false)
-    if (!success) { setError(useWorkspace.getState().error); return }
-    setFollowUp(clarification ?? '')
-    setFeedback(rules.feedback)
-    setSaved(!clarification)
-    if (clarification) setStep(clarification === questions[0] || clarification === questions[1] ? 1 : 2)
-    if (!clarification && !override && prefs.ai.provider === 'ollama') {
-      controller.current?.abort()
-      const request = new AbortController()
-      controller.current = request
-      setCoachBusy(true)
-      try {
-        const context = coachContext(useWorkspace.getState().data, check)
-        const advisory = await withFallback(() => optionalCoach(prefs).evaluateResponse(answers, prefs, request.signal, context), rules, request.signal)
-        if (!request.signal.aborted && advisory !== rules) {
-          setFeedback(advisory.feedback)
-        }
-      } catch { /* Cancellation closes the advisory request. */ }
-      finally { if (!request.signal.aborted) setCoachBusy(false) }
-    }
-  }
-
-  return <Modal title={commitment?.title ?? 'Progress check-in'} close={close}>
-    <form className="dialog-body form-stack" onSubmit={(event) => {
-      event.preventDefault()
-      if (step < 2) setStep(step + 1)
-      else void submit()
-    }}>
-      {commitment && <div className="callout">
-        {commitment.deadline && <p><strong>Due</strong> · {Number.isFinite(instant(commitment.deadline)) ? formatTime(commitment.deadline, prefs) : commitment.deadline}</p>}
-        {commitment.criteria && <p><strong>Done when</strong> · {commitment.criteria}</p>}
-      </div>}
-      {check.recoveredAt && <p className="muted">Recovered after a gap. This check-in is available for review without a point deduction.</p>}
-      {saved ? <div className="success-box"><CheckIcon size={19} /><div><strong>Check-in recorded</strong><p>{feedback}</p></div></div> : <>
-        <ol className="check-steps" aria-label="Check-in steps">{['Outcome', 'Progress', 'Next step'].map((label, index) =>
-          <li key={label} aria-current={index === step ? 'step' : undefined}>{label}</li>)}</ol>
-        {step === 0 && <Field label="How did the commitment go?"><select autoFocus value={answers.outcome} onChange={(event) => setAnswers({ ...answers, outcome: event.target.value as Answers['outcome'] })}>{outcomes.map((entry) => <option key={entry}>{entry}</option>)}</select></Field>}
-        {followUp && <div className="callout" role="status"><strong>Could you clarify?</strong><p>{followUp}</p></div>}
-        {step === 1 && <>
-          <Field label={questions[0]} hint="One specific sentence is enough."><textarea rows={2} value={answers.detail} maxLength={4000} onChange={(event) => setAnswers({ ...answers, detail: event.target.value })} /></Field>
-          <Field label={questions[1]}><textarea rows={2} value={answers.result} maxLength={4000} onChange={(event) => setAnswers({ ...answers, result: event.target.value })} /></Field>
-        </>}
-        {step === 2 && <>
-          <Field label={questions[2]}><textarea rows={2} value={answers.next} maxLength={4000} onChange={(event) => setAnswers({ ...answers, next: event.target.value })} /></Field>
-          {answers.outcome !== 'Completed' && <Field label="When will you start?"><input type="datetime-local" value={toLocal(answers.when, prefs.zone)} onChange={(event) => setAnswers({ ...answers, when: asInstant(event.target.value, prefs.zone) })} /></Field>}
-          {task && !task.deletedAt && answers.outcome === 'Completed' && <label className="checkbox-row"><input type="checkbox" checked={markTask} onChange={(event) => mark(event.target.checked)} /> Also mark the linked task complete</label>}
-        </>}
-        {feedback && <p className="muted">{feedback}</p>}
-        {step === 2 && (followUp || check.status === 'submitted') && !review && <button type="button" className="text-action" onClick={() => setReview(true)}>Review or correct this response <ArrowRight size={14} /></button>}
-        {step === 2 && review && <Field label="Why should this response be accepted or corrected?"><textarea rows={2} required maxLength={4000} value={correction} onChange={(event) => setCorrection(event.target.value)} /></Field>}
-      </>}
-      {coachBusy && <p role="status" className="muted">Getting optional coaching feedback…</p>}
-      <ErrorText>{error}</ErrorText>
-      <div className="button-row end">
-        {saved ? <><Button tone="secondary" onClick={close}>Done</Button>{['Missed', 'Partial', 'Rescheduled'].includes(answers.outcome) && !data.recovery.some((entry) => entry.checkId === check.id) && <Button onClick={() => recover({ ...check, answers })}><RotateCcw size={16} /> Plan recovery</Button>}</>
-          : <><Button tone="quiet" onClick={step ? () => setStep(step - 1) : close}>{step ? 'Back' : 'Close'}</Button>
-            <Button type="submit" disabled={busy || (step === 2 && check.status === 'submitted' && (!review || !correction.trim()))}>
-              {busy ? 'Saving…' : step < 2 ? 'Continue' : followUp ? 'Submit clarification' : 'Submit check-in'}
-            </Button></>}
-      </div>
-    </form>
-  </Modal>
 }
 
 function RecoveryForm({ check, close }: { check: Check; close: () => void }) {
@@ -190,7 +98,7 @@ export default function CheckIns() {
         {data.recovery.length > 0 && <p className="panel-description">{data.recovery.filter((item) => item.completedAt).length} of {data.recovery.length} recovery actions completed.</p>}
       </section>
     </div>
-    {current && !recovery && <ResponseForm key={current.id} check={current} close={() => setParams({})} recover={(entry) => { setRecovery(entry); setParams({}) }} />}
+    {current && !recovery && <CheckInChat key={current.id} check={current} close={() => setParams({})} recover={(entry) => { setRecovery(entry); setParams({}) }} />}
     {recovery && <RecoveryForm check={recovery} close={() => setRecovery(null)} />}
     {selectedRecovery && <Modal compact title="Recovery reminder" close={() => setParams({})}><div className="dialog-body form-stack">
       <strong>{selectedRecovery.action}</strong><p>Due {formatTime(selectedRecovery.due, prefs)}</p>

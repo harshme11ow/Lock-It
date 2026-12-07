@@ -155,6 +155,7 @@ export default function Social({ view }: { view: 'friends' | 'goals' }) {
     if (!account) return
     await run(async () => {
       const saved = await mutate((draft, now) => {
+        if (draft.piSync) throw new Error('Disconnect HarshyPi in Settings before enabling Supabase task sync.')
         if (draft.sync.some((item) => item.account !== account) || draft.syncAccount && draft.syncAccount !== account) throw new Error('This workspace was connected to a different account. Restore a local export into a separate workspace before linking it.')
         draft.syncAccount = account
         for (const record of draft.tasks) {

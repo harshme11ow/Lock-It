@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { piStateSchema } from './piState'
 
 export const categories = ['Academics', 'Career', 'Personal projects', 'Work', 'Fitness', 'Household', 'Relationships', 'Personal development'] as const
 export const priorities = ['Low', 'Normal', 'High'] as const
@@ -65,6 +66,18 @@ const taskEventSchema = z.object({
   before: taskSchema.nullable(), after: taskSchema, reason: notes,
 })
 export const answersSchema = z.object({ outcome: z.enum(outcomes), detail: notes, result: notes, next: notes, when: z.union([timestamp, z.literal('')]) })
+const checkInChatSchema = z.object({
+  prompt: z.enum(['outcome', 'detail', 'result', 'next', 'when', 'task', 'correction', 'explanation', 'finished']),
+  resumeAfter: z.enum(['detail', 'result', 'next']).optional(),
+  correctionStartedAt: z.number().int().positive().optional(),
+  answers: answersSchema,
+  correction: notes,
+  messages: z.array(z.object({
+    id: z.number().int().nonnegative(),
+    speaker: z.enum(['coach', 'user']),
+    text: z.string().min(1).max(4000),
+  })).min(1).max(80),
+})
 const checkSchema = z.object({
   id: z.string().min(1), day: dayKey, taskId: id.nullable(), recoveryId: id.nullable(),
   at: timestamp, originalAt: timestamp, required: z.boolean(), eligible: z.boolean(), grace: z.number().int().default(30),
@@ -72,6 +85,7 @@ const checkSchema = z.object({
   firstResponseAt: timestamp.nullable(), clarificationAt: timestamp.nullable().default(null),
   recoveredAt: timestamp.nullable().default(null), servedAt: timestamp.nullable().default(null),
   answers: answersSchema.nullable(), followUp: notes, overrideReason: notes,
+  chat: checkInChatSchema.optional(),
 })
 const responseSchema = z.object({ id, checkId: z.string().min(1), at: timestamp, answers: answersSchema, review: notes })
 export const recoverySchema = z.object({
@@ -79,7 +93,7 @@ export const recoverySchema = z.object({
   achievable: z.boolean(), action: shortText, start: timestamp, due: timestamp, completedAt: timestamp.nullable(),
 })
 const scoreEventSchema = z.object({
-  id, day: dayKey, at: timestamp, before: z.number().nullable(), after: z.number().nullable(),
+  id: z.string().min(1).max(250), day: dayKey, at: timestamp, before: z.number().nullable(), after: z.number().nullable(),
   cause: notes, taskId: id.nullable(), checkId: z.string().nullable(), version: z.number(),
 })
 const scoreSchema = z.object({
@@ -122,6 +136,7 @@ export const workspaceSchema = z.object({
   goalOutbox: z.array(goalOutboxSchema).default([]),
   schedulerObservedAt: timestamp.nullable().default(null),
   coachMemory: z.array(coachObservationSchema).max(100).default([]),
+  piSync: piStateSchema.nullable().default(null),
 })
 export type Workspace = z.infer<typeof workspaceSchema>
 export type Preferences = z.infer<typeof preferencesSchema>
@@ -130,6 +145,7 @@ export type TaskInput = z.infer<typeof taskInputSchema>
 export type TaskState = typeof taskStates[number]
 export type Plan = z.infer<typeof planSchema>
 export type Check = z.infer<typeof checkSchema>
+export type CheckInChatState = z.infer<typeof checkInChatSchema>
 export type Answers = z.infer<typeof answersSchema>
 export type DailyScore = z.infer<typeof scoreSchema>
 export type FocusSession = z.infer<typeof sessionSchema>
@@ -139,6 +155,16 @@ export type SyncEvent = z.infer<typeof syncEventSchema>
 export type CoachObservation = z.infer<typeof coachObservationSchema>
 
 export const newId = () => crypto.randomUUID()
+export function stableId(namespace: string, value: string) {
+  const bytes = new TextEncoder().encode(namespace + '\0' + value)
+  const fold = (seed: bigint) => {
+    let hash = seed
+    for (const byte of bytes) hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 1099511628211n)
+    return hash.toString(16).padStart(16, '0')
+  }
+  const raw = fold(14695981039346656037n) + fold(7809847782465536322n)
+  return raw.slice(0, 8) + '-' + raw.slice(8, 12) + '-8' + raw.slice(13, 16) + '-8' + raw.slice(17, 20) + '-' + raw.slice(20)
+}
 export const iso = (ms: number) => new Date(ms).toISOString()
 export const instant = (value: string) => Date.parse(value)
 export const defaultPreferences = (): Preferences => ({
@@ -153,7 +179,7 @@ export const emptyWorkspace = (): Workspace => ({
   version: 1, preferences: null, tasks: [], taskEvents: [], templates: [], plans: [], checks: [],
   responses: [], recovery: [], scores: [], scoreEvents: [], scoreCorrections: [], sessions: [], wellness: [],
   notifications: [], debriefs: [], sync: [], conflicts: [], syncAccount: null,
-  goalOutbox: [], schedulerObservedAt: null, coachMemory: [],
+  goalOutbox: [], schedulerObservedAt: null, coachMemory: [], piSync: null,
 })
 export const blankTask = (day: string, scored: boolean): TaskInput => ({
   day, scored, title: '', description: '', criteria: '', category: categories[0], priority: 'Normal',

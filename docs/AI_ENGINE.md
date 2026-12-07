@@ -1,6 +1,6 @@
 # Coach providers
 
-The built-in rules coach reviews separate outcome, obstacle, next action, and timing fields and asks a targeted clarification question. Its tone and intensity affect wording. Users can review or correct the response with a reason. An enabled model receives a bounded check-in and task context with the relevant deadline and completion criteria, current score, recent missed-commitment counts, and up to two outstanding recovery actions. Optional coach memory contains reviewable event types and dates. Users can inspect, delete, or disable these observations in Settings. Model output is advisory and cannot change response validity, scores, or task states.
+The built-in rules coach asks one question per chat turn. Each typed reply determines the next question or a targeted clarification. The workspace stores the conversation locally so users can resume or correct it. An enabled model receives the structured result and bounded task context with the relevant deadline and completion criteria, current score, recent missed-commitment counts, and up to two outstanding recovery actions. Optional coach memory contains reviewable event types and dates. Users can inspect, delete, or disable these observations in Settings. Model output is advisory and cannot change response validity, scores, or task states.
 
 ## Ollama
 
@@ -16,5 +16,7 @@ For a remote self-hosted endpoint, use an HTTPS reverse proxy that authenticates
 ## Repeatable benchmark
 
 Run `node scripts/benchmark-ollama.mjs` with a local server to list installed model tags, then pass one or more installed tags as command arguments. The runner sends synthetic academic, work, and personal fixtures in all seven tones. It reports elapsed latency, Ollama load duration, resident RAM/VRAM estimates, schema success rates, and agreement with expected adequacy labels. Set `LOCK_IT_BENCH_REPETITIONS` to repeat each case. The script uses only installed models and does not pull or unload any model. Review actual generated advice manually before selecting a model for a target GPU.
+
+Two starting candidates are the Q4_K_M builds of Llama 3.2 1B (808 MB download) and Qwen 2.5 1.5B (986 MB download). These are benchmark candidates. The model files' download sizes are separate from runtime memory measurements. [Ollama Llama tags](https://ollama.com/library/llama3.2/tags) · [Ollama Qwen tags](https://ollama.com/library/qwen2.5/tags)
 
 References: [Ollama structured outputs](https://docs.ollama.com/capabilities/structured-outputs) and [Ollama FAQ](https://docs.ollama.com/faq).
