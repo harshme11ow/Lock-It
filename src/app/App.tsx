@@ -7,7 +7,7 @@ import { formatDay, formatTime, localDay } from '../domain/calendar'
 import { Button, Empty, Modal } from '../components/ui'
 import { refreshOnline, social, useOnline } from '../services/social'
 import { onNativeHeartbeat, onNativeNotification } from '../services/native'
-import { piSyncLabel, startPiSync, usePiConnection } from '../services/piSync'
+import { connectPiAutomatically, piAvailable, piSyncLabel, startPiEnrollment, startPiSync, usePiConnection, usePiEnrollment } from '../services/piSync'
 import { checkInPath, validNotificationPath } from '../domain/notifications'
 import { nextActionableCheck } from '../domain/scheduling'
 import Settings, { Onboarding } from '../pages/Settings'
@@ -44,11 +44,16 @@ export function App() {
   const [notifications, setNotifications] = useState(false)
   const [notificationHistory, showNotificationHistory] = useState(false)
   const [setup, setSetup] = useState(false)
+  const [setupDismissed, setSetupDismissed] = useState(false)
   const location = useLocation()
   const navigate = useNavigate()
   const { session, phase, snapshot } = useOnline()
   const piPhase = usePiConnection((state) => state.phase)
   const piLabel = mode === 'personal' && data.piSync ? piSyncLabel(data.piSync, piPhase) : ''
+  const { connecting, error: enrollmentError } = usePiEnrollment()
+  const canConnect = piAvailable && status === 'ready' && mode === 'personal' &&
+    Boolean(data.preferences && !data.piSync && !data.syncAccount)
+  const setupPending = canConnect && data.preferences?.piSetup !== 'off'
   const account = mode === 'personal' ? session?.user.id : undefined
   const prefs = data.preferences ?? defaultPreferences()
   const day = localDay(now, prefs.zone)
@@ -69,6 +74,7 @@ export function App() {
     }
   }, [load, tick])
   useEffect(startPiSync, [])
+  useEffect(startPiEnrollment, [])
   useEffect(() => onNativeNotification((path) => {
     if (validNotificationPath(path) || path === '/tasks?new=1') navigate(path)
   }), [navigate])
@@ -114,7 +120,12 @@ export function App() {
         </div>)}
       </nav>
       <div className="sidebar-bottom">
-        <div className="local-card"><span className="local-icon">{piLabel ? <Cloud size={17} /> : <CloudOff size={17} />}</span><div><strong>{piLabel ? 'HarshyPi workspace' : data.syncAccount ? 'Task sync enabled' : 'Local workspace'}</strong><small>{piLabel || (data.syncAccount ? phase === 'connected' && account === data.syncAccount ? 'Connected' : 'Waiting for connection' : 'Your data stays here')}</small></div></div>
+        <div className="local-card"><span className="local-icon">{piLabel ? <Cloud size={17} /> : <CloudOff size={17} />}</span><div><strong>{piLabel ? 'HarshyPi workspace' : data.syncAccount ? 'Task sync enabled' : 'Local workspace'}</strong><small>{piLabel || (data.syncAccount ? phase === 'connected' && account === data.syncAccount ? 'Connected' : 'Waiting for connection' : 'Your data saves here')}</small>
+          {canConnect && !setupPending && <button type="button" className="sidebar-sync-link" onClick={() => {
+            setDrawer(false)
+            void mutate((draft) => { if (draft.preferences && !draft.piSync && !draft.syncAccount) draft.preferences.piSetup = 'review' }, { piRemote: true })
+          }}>Connect workspace</button>}
+        </div></div>
         <Link className="help-link" to="/settings"><CircleHelp size={17} /> Workspace settings</Link>
       </div>
     </aside>
@@ -152,6 +163,15 @@ export function App() {
       </header>
       <main id="main-content" tabIndex={-1} className="main-content">
         {error && status !== 'failed' && <div className="error-banner" role="alert"><span>{error}</span><button className="icon-button" aria-label="Dismiss error" onClick={clearError}><X size={17} /></button></div>}
+        {setupPending && <div className="sync-setup-banner panel">
+          <p role="status">{connecting ? 'Connecting your workspace…' : enrollmentError || 'Waiting to connect your workspace…'}</p>
+          <div className="button-row">
+            {enrollmentError && <Button tone="secondary" onClick={() => void connectPiAutomatically()}>Try again</Button>}
+            <Button tone="quiet" onClick={() => void mutate((draft) => {
+              if (draft.preferences) draft.preferences.piSetup = 'off'
+            }, { piRemote: true })}>Use this computer only</Button>
+          </div>
+        </div>}
         {status === 'failed' ? <Empty title="Workspace unavailable"><p>{error}</p><Button onClick={() => void load()}>Retry</Button></Empty>
           : status === 'loading' ? <div className="loading workspace-loading" role="status"><img src="/lock.svg" width="44" height="44" alt="" />Opening workspace…</div>
           : mode === 'personal' && !data.preferences ? <div className="welcome panel page-entry"><img src="/lock.svg" width="52" height="52" alt="" /><h1>Welcome to Lock It</h1><p>Set up a private workspace for your daily commitments and check-ins.</p><div className="button-row"><Button onClick={() => setSetup(true)}>Set up workspace</Button><Button tone="secondary" onClick={() => void load('demo')}>Explore demo</Button></div></div>
@@ -173,7 +193,8 @@ export function App() {
           </Suspense>}
       </main>
     </div>
-    {setup && status === 'ready' && <Onboarding close={() => setSetup(false)} />}
+    {status === 'ready' && mode === 'personal' && !data.preferences && (setup || piAvailable && !setupDismissed) &&
+      <Onboarding close={() => { setSetup(false); setSetupDismissed(true) }} />}
     {notificationHistory && <Modal title="Notification history" close={() => showNotificationHistory(false)}>
       <div className="dialog-body history-list">
         {!data.notifications.length && <Empty title="No local notifications yet" />}

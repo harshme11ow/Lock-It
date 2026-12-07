@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { describe, expect, test } from 'vitest'
 import { confirmRecovery, saveResponse } from '../domain/checkins'
 import { blankTask, defaultPreferences, emptyWorkspace, iso, newId, type Workspace } from '../domain/model'
-import { applyExchange, captureSyncChanges, enrollWorkspace, previewCounts, projectWorkspace,
+import { applyExchange, captureSyncChanges, enrollWorkspace, preserveEditedSetupProfile, previewCounts, projectWorkspace,
   recordKey, resolveSyncConflict } from '../domain/piSync'
 import { exchangeSchema, identitySchema, type RemoteRecord, type SyncIdentity, type SyncScope } from '../domain/piState'
 import { checkInPath } from '../domain/notifications'
@@ -37,6 +37,30 @@ function change(data: Workspace, at: number, edit: (value: Workspace) => void) {
 }
 
 describe('local synchronization transaction', () => {
+  test('restores a saved profile on a new device and preserves edits made while disconnected', () => {
+    const server = workspace()
+    server.preferences!.name = 'Saved profile'
+    server.preferences!.planning = '07:30'
+    const head = { ...projectWorkspace(server, ['core']).get('profile:profile')!, revision: 1, sequence: 1 }
+    const heads = { 'profile:profile': head }
+    const fresh = workspace()
+    fresh.preferences!.piSetup = 'new'
+    fresh.preferences!.lowMotion = true
+    enrollWorkspace(fresh, identity(), url, options, heads, { core: 1 }, morning, true)
+    expect(fresh.preferences).toMatchObject({ name: 'Saved profile', planning: '07:30', lowMotion: true, piSetup: 'off' })
+    expect(fresh.piSync?.outbox['profile:profile']).toBeUndefined()
+
+    const local = workspace()
+    local.preferences!.piSetup = 'new'
+    const edited = structuredClone(local)
+    edited.preferences!.planning = '10:00'
+    preserveEditedSetupProfile(local, edited)
+    expect(edited.preferences!.piSetup).toBe('review')
+    enrollWorkspace(edited, identity(), url, options, heads, { core: 1 }, morning, false)
+    expect(edited.preferences).toMatchObject({ planning: '10:00', piSetup: 'off' })
+    expect(edited.piSync?.conflicts['profile:profile']).toEqual(head)
+  })
+
   test('migrates a local workspace, persists updates across reopen, and never exports connection metadata', async () => {
     const name = 'pi-sync-' + newId()
     const store = indexedRepository(name)

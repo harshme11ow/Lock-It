@@ -1,7 +1,8 @@
-use reqwest::{redirect::Policy, Client, Url};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use reqwest::{redirect::Policy, Client, Response, Url};
 use serde_json::Value;
 use std::{
-    sync::OnceLock,
+    sync::{Mutex, OnceLock},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tauri::AppHandle;
@@ -9,6 +10,7 @@ use tauri::AppHandle;
 const MAX_REQUEST: usize = 2 * 1024 * 1024;
 const MAX_RESPONSE: usize = 6 * 1024 * 1024;
 static CLIENT: OnceLock<Client> = OnceLock::new();
+static ENROLLMENT_CREDENTIAL: Mutex<()> = Mutex::new(());
 
 fn endpoint(input: &str) -> Result<Url, String> {
     let base = Url::parse(input.trim()).map_err(|_| "Invalid synchronization URL.")?;
@@ -53,18 +55,24 @@ mod credentials {
         key.encode_utf16().chain([0]).collect()
     }
 
-    pub fn read(key: &str) -> Result<String, String> {
+    pub fn read_optional(key: &str) -> Result<Option<String>, String> {
         let name = target(key);
         let mut credential = std::ptr::null_mut::<CREDENTIALW>();
         // Credential Manager owns this buffer until CredFree.
         unsafe {
-            CredReadW(
+            if let Err(error) = CredReadW(
                 PCWSTR(name.as_ptr()),
                 CRED_TYPE_GENERIC,
                 None,
                 &mut credential,
-            )
-            .map_err(|_| "Device credential is missing. Reconnect from Settings.")?;
+            ) {
+                if error.code().0 as u32 == 0x80070490 {
+                    return Ok(None);
+                }
+                return Err(
+                    "Windows Credential Manager could not read the device credential.".into(),
+                );
+            }
             let value = if (*credential).CredentialBlobSize == 46
                 && !(*credential).CredentialBlob.is_null()
             {
@@ -77,7 +85,9 @@ mod credentials {
                 None
             };
             CredFree(credential.cast());
-            value.ok_or_else(|| "Device credential is invalid.".into())
+            value
+                .map(Some)
+                .ok_or_else(|| "Device credential is invalid.".into())
         }
     }
 
@@ -114,7 +124,7 @@ mod credentials {
 #[cfg(not(windows))]
 mod credentials {
     const UNAVAILABLE: &str = "Secure device enrollment is currently available on Windows.";
-    pub fn read(_: &str) -> Result<String, String> {
+    pub fn read_optional(_: &str) -> Result<Option<String>, String> {
         Err(UNAVAILABLE.into())
     }
     pub fn write(_: &str, _: &str) -> Result<(), String> {
@@ -142,6 +152,83 @@ pub fn pi_forget_credential(app: AppHandle, url: String) -> Result<(), String> {
     credentials::delete(&key(&app, &endpoint(&url)?))
 }
 
+fn sync_client() -> Result<&'static Client, String> {
+    if let Some(client) = CLIENT.get() {
+        return Ok(client);
+    }
+    let client = Client::builder()
+        .no_proxy()
+        .redirect(Policy::none())
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(15))
+        .pool_idle_timeout(Duration::from_secs(45))
+        .build()
+        .map_err(|_| "Could not initialize synchronization transport.")?;
+    Ok(CLIENT.get_or_init(|| client))
+}
+
+async fn read_response(mut response: Response, limit: usize) -> Result<Value, String> {
+    let mut received = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| "Could not read the HarshyPi response.")?
+    {
+        if received.len() + chunk.len() > limit {
+            return Err("The HarshyPi response exceeds the size limit.".into());
+        }
+        received.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&received).map_err(|_| "HarshyPi returned an invalid response.".into())
+}
+
+fn enrollment_credential(key: &str) -> Result<String, String> {
+    let _guard = ENROLLMENT_CREDENTIAL
+        .lock()
+        .map_err(|_| "Could not prepare the device credential.")?;
+    if let Some(token) = credentials::read_optional(key)? {
+        return Ok(token);
+    }
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(|_| "Could not create a secure device credential.")?;
+    let token = format!("li_{}", URL_SAFE_NO_PAD.encode(bytes));
+    credentials::write(key, &token)?;
+    Ok(token)
+}
+
+#[tauri::command]
+pub async fn pi_auto_enroll(app: AppHandle, url: String) -> Result<Value, String> {
+    let base = endpoint(&url)?;
+    let token = enrollment_credential(&key(&app, &base))?;
+    let name: String = std::env::var("COMPUTERNAME")
+        .unwrap_or_default()
+        .chars()
+        .filter(|character| !character.is_control())
+        .take(64)
+        .collect();
+    let name = if name.trim().is_empty() {
+        "Windows computer"
+    } else {
+        name.trim()
+    };
+    let response = sync_client()?
+        .post(format!("{base}/enroll"))
+        .timeout(Duration::from_secs(8))
+        .json(&serde_json::json!({ "deviceName": name, "token": token }))
+        .send()
+        .await
+        .map_err(|_| "HarshyPi is unreachable. Check your Tailscale connection.")?;
+    match response.status().as_u16() {
+        200 => read_response(response, 4096).await,
+        401 | 403 => {
+            Err("Use the Tailscale account that owns this workspace, then try again.".into())
+        }
+        404 | 405 => Err("Automatic connection needs to be enabled on HarshyPi.".into()),
+        429 => Err("HarshyPi is busy. Lock It will retry.".into()),
+        _ => Err("HarshyPi could not complete the connection yet.".into()),
+    }
+}
+
 #[tauri::command]
 pub async fn pi_request(
     app: AppHandle,
@@ -153,22 +240,10 @@ pub async fn pi_request(
     let token = match token {
         Some(value) if valid_token(&value) => value,
         Some(_) => return Err("Enter a valid Lock It device credential.".into()),
-        None => credentials::read(&key(&app, &base))?,
+        None => credentials::read_optional(&key(&app, &base))?
+            .ok_or("Device credential is missing. Reconnect from Settings.")?,
     };
-    let client = match CLIENT.get() {
-        Some(client) => client,
-        None => {
-            let client = Client::builder()
-                .no_proxy()
-                .redirect(Policy::none())
-                .connect_timeout(Duration::from_secs(5))
-                .timeout(Duration::from_secs(15))
-                .pool_idle_timeout(Duration::from_secs(45))
-                .build()
-                .map_err(|_| "Could not initialize synchronization transport.")?;
-            CLIENT.get_or_init(|| client)
-        }
-    };
+    let client = sync_client()?;
     let request = if let Some(body) = body {
         let encoded = body.to_string();
         if encoded.len() > MAX_REQUEST {
@@ -181,7 +256,7 @@ pub async fn pi_request(
     } else {
         client.get(format!("{base}/device"))
     };
-    let mut response = request
+    let response = request
         .bearer_auth(token)
         .send()
         .await
@@ -199,18 +274,7 @@ pub async fn pi_request(
         }
         _ => return Err("HarshyPi rejected the synchronization request.".into()),
     }
-    let mut received = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|_| "Could not read the HarshyPi response.")?
-    {
-        if received.len() + chunk.len() > MAX_RESPONSE {
-            return Err("The HarshyPi response exceeds the size limit.".into());
-        }
-        received.extend_from_slice(&chunk);
-    }
-    serde_json::from_slice(&received).map_err(|_| "HarshyPi returned an invalid response.".into())
+    read_response(response, MAX_RESPONSE).await
 }
 
 #[tauri::command]
@@ -259,9 +323,9 @@ mod tests {
         );
         let token = format!("li_{}", "A".repeat(43));
         credentials::write(&key, &token).unwrap();
-        let value = credentials::read(&key);
+        let value = credentials::read_optional(&key);
         credentials::delete(&key).unwrap();
-        assert_eq!(value.unwrap(), token);
-        assert!(credentials::read(&key).is_err());
+        assert_eq!(value.unwrap(), Some(token));
+        assert_eq!(credentials::read_optional(&key).unwrap(), None);
     }
 }

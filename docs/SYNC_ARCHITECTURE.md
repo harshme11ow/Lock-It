@@ -13,6 +13,11 @@ Use the private Tailscale HTTPS base path `/lock-it/api/v1`. Send `Authorization
 | `GET /health` | Minimal reachability and protocol version |
 | `GET /device` | Authenticated device identity and schema and policy version |
 | `POST /exchange` | Submit operations and retrieve changes after a scope cursor |
+| `POST /enroll` | Optional owner-only registration using Tailscale Serve identity |
+
+The enrollment route is proxied to a mode-0600 Unix socket inside Lock It’s protected runtime directory. It validates the configured owner’s `Tailscale-User-Login` header. The regular loopback HTTP listener has no enrollment route. The Windows client generates an individual random credential, stores it in Credential Manager, and submits `deviceName` and `token` through native HTTPS. The daemon stores the token hash, returns the existing device identity for a retry, and rejects a revoked token. Remove an untrusted device from Tailscale as well as revoking its Lock It credential. [Tailscale identity headers](https://tailscale.com/docs/features/tailscale-serve#identity-headers)
+
+The automatic setup uses the existing merge and snapshot code with core-only consent. On an untouched new workspace it restores a saved server profile. Local edits made while waiting for connectivity use normal conflict review. The setup intent is stored in local preferences and excluded from sync, export, and import.
 
 Send `schema: 1`, `policy: 1`, `scope`, `cursor`, and `operations`. Each operation carries `opId`, `deviceId`, `kind`, `entity`, `scope`, `baseRevision`, `operation` (`put` or `delete`), UTC `timestamp`, `schema`, a `resolution` flag, and a `payload` or null tombstone. Each reply includes the authenticated identity, `receipts`, `changes`, `cursor`, and `more`. Receipts contain the operation UUID, acceptance or conflict status, and the corresponding versioned record. Records carry kind, entity ID, scope, entity revision, server sequence, and payload.
 

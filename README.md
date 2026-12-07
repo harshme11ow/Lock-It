@@ -12,7 +12,7 @@ npm.cmd run dev
 npm.cmd run tauri dev
 ```
 
-The Vite browser preview uses IndexedDB. Tauri uses SQLite in its application data directory. First launch opens the labeled demo. Choose **Start my workspace** to create a personal workspace.
+The Vite browser preview opens the labeled demo and uses IndexedDB. The Windows app uses SQLite and opens workspace setup on first launch. **Sync across my computers** connects automatically over Tailscale when the workspace owner has enabled enrollment on HarshyPi. The app saves work locally during setup and offers a local-only option. [HarshyPi setup](docs/HOMELAB_DEPLOYMENT.md)
 
 ```powershell
 npm.cmd run check

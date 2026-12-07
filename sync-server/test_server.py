@@ -1,6 +1,7 @@
 import http.client
 import itertools
 import json
+import socket
 from pathlib import Path
 import subprocess
 import sys
@@ -86,6 +87,67 @@ class SyncHTTPTest(unittest.TestCase):
         self.assertEqual(self.exchange(self.b, cursor=pulled['cursor'])['changes'], [])
         changed = dict(original, timestamp='2026-12-07T18:01:00.000Z')
         self.assertEqual(self.exchange(self.a, changed, status=409)['error'], 'operation_reused')
+
+    def test_owner_enrollment_is_isolated_idempotent_and_revocable(self):
+        owner = 'workspace-owner@example.test'
+        header = {'Tailscale-User-Login': owner, 'Content-Type': 'application/json'}
+        body = {'deviceName': 'New Windows device', 'token': 'li_' + 'A' * 43}
+        self.assertEqual(self.call('POST', '/api/v1/enroll', body=body, headers=header)[0], 404)
+        path = self.db.parent / 'enroll.sock'
+
+        class UnixConnection(http.client.HTTPConnection):
+            def connect(self):
+                self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                self.sock.settimeout(3)
+                self.sock.connect(str(path))
+
+        class TestEnrollmentOverLoopback(server.EnrollmentServer):
+            """Exercise the private listener's handler on Windows without AF_UNIX."""
+            def __init__(self, database):
+                self.owner_login = owner
+                self.bound_socket = None
+                server.BoundedRequests.__init__(self, ('127.0.0.1', 0), database)
+
+        unix = hasattr(socket, 'AF_UNIX')
+        listener = server.EnrollmentServer(path, self.db, owner) if unix else TestEnrollmentOverLoopback(self.db)
+
+        def enroll(headers, route='/lock-it/api/v1/enroll'):
+            connection = UnixConnection('localhost') if unix else http.client.HTTPConnection(
+                '127.0.0.1', listener.server_address[1], timeout=3)
+            try:
+                connection.connect()
+                payload = json.dumps(body).encode()
+                request = '\r\n'.join([f'POST {route} HTTP/1.0', 'Host: localhost',
+                                       f'Content-Length: {len(payload)}',
+                                       *(f'{key}: {value}' for key, value in headers.items()), '', ''])
+                connection.sock.sendall(request.encode() + payload)
+                response = http.client.HTTPResponse(connection.sock)
+                response.begin()
+                return response.status, json.loads(response.read())
+            finally:
+                connection.close()
+
+        with listener:
+            if unix and sys.platform != 'win32':
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            worker = threading.Thread(target=lambda: listener.serve_forever(.03), daemon=True)
+            worker.start()
+            try:
+                self.assertEqual(enroll({'Content-Type': 'application/json'})[0], 403)
+                self.assertEqual(enroll({**header, 'Tailscale-User-Login': 'another-user@example.test'})[0], 403)
+                self.assertEqual(enroll({**header, 'Origin': 'https://some-browser.example.test'})[0], 403)
+                self.assertEqual(enroll(header, '/api/v1/exchange')[0], 404)
+                status, identity = enroll(header)
+                self.assertEqual(status, 200)
+                self.assertEqual(enroll(header, '/'), (200, identity))
+                self.assertNotIn('token', identity)
+                self.assertEqual(self.call('GET', '/api/v1/device', {'token': body['token']}), (200, identity))
+                self.cli('revoke', identity['deviceId'])
+                self.assertEqual(enroll(header)[0], 403)
+                self.assertEqual(self.call('GET', '/api/v1/device', {'token': body['token']})[0], 401)
+            finally:
+                listener.shutdown()
+                worker.join()
 
     def test_nonoverlapping_fields_merge_and_conflicting_field_requires_resolution(self):
         item = task()

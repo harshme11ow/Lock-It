@@ -4,13 +4,13 @@ Last verified December 7, 2026, Eastern time. Treat the deployment observations 
 
 ## Where to resume
 
-1. Read [AGENTS.md](../AGENTS.md) and run `git status --short`. At handoff, commit `451ac16` contains the main synchronization implementation. The working tree also contains the deployment helper scripts, backup-export units, and deployment documentation updates used for the live rollout. Preserve those changes when preparing a later revision.
+1. Read [AGENTS.md](../AGENTS.md) and run `git status --short`. Commit `451ac16` contains the original synchronization implementation and `45d7fd4` includes the deployment and backup integration. The 0.3.1 working tree contains the first-launch and automatic-enrollment changes used for the latest rollout. Preserve those changes when preparing a later revision.
 2. Check the [deployment runbook](HOMELAB_DEPLOYMENT.md) for device enrollment, service management, rollback, and recovery. Use the [protocol and storage guide](SYNC_ARCHITECTURE.md) for sync changes and the [troubleshooting guide](TROUBLESHOOTING.md) for connection or cursor issues.
 3. The next user acceptance check is an enrollment and sync run across two installed Windows desktops. The next scheduled Windows Restic run is also awaiting confirmation. The live API, Pi-side backup, archive contents, and isolated cross-host sync have already been verified.
 
 ## Release and earlier development
 
-The app is at **0.3.0**. The x64 installer was built with `npm.cmd run tauri build -- --bundles nsis` and verified as version 0.3.0, 4,361,916 bytes. The local artifact is `src-tauri/target/release/bundle/nsis/Lock It_0.3.0_x64-setup.exe`. Rebuild it if the ignored artifact is absent in a different checkout. Update by quitting Lock It, including the tray process, and running the new installer over the existing installation.
+The app is at **0.3.1**. The x64 installer was built with `npm.cmd run tauri build -- --bundles nsis` and verified as version 0.3.1. The local artifact is `src-tauri/target/release/bundle/nsis/Lock It_0.3.1_x64-setup.exe`. Rebuild it if the ignored artifact is absent in a different checkout. Update by quitting Lock It, including the tray process, and running the new installer over the existing installation.
 
 | Release | Work to preserve |
 | --- | --- |
@@ -18,6 +18,7 @@ The app is at **0.3.0**. The x64 installer was built with `npm.cmd run tauri bui
 | 0.2.1 | Coach check-ins present one question at a time in a chat composer, retain progress when reopened, and clarify vague answers. The implementation is in `src/components/CheckInChat.tsx` and `src/domain/checkInConversation.ts`. |
 | 0.2.2 | Short startup, page, dialog, and popover transitions respect Windows and app reduced-motion settings. Page animation is keyed by pathname so opening a task or check-in through query parameters preserves page state. |
 | 0.3.0 | Private HarshyPi sync, enrollment with a backup and preview, durable offline operations, field-level merge and conflict review, and an integrated SQLite backup export. |
+| 0.3.1 | First-launch Windows workspace prompt, owner-only Tailscale enrollment, automatic restore of a saved profile, background retries, and a local-only option. Existing workspaces can select **Connect workspace** in the sidebar. |
 
 ## Code map and invariants
 
@@ -38,10 +39,11 @@ Keep the demo local and preserve the workspace through an outage. Keep Supabase 
 - The protected export at `/var/lib/homelab-lockit-export/lock-it.sqlite3` is included as `lock-it/lock-it.sqlite3` by `~/projects/homelab/deploy/homelab_backup.py`. The live archive contained both Lock It and Job Scout databases. Both matched their exported digests and passed SQLite integrity checks. The original HomeLab exporter and the before-and-after Tailscale Serve configuration are retained on HarshyPi. Refer to the runbook before changing or rolling back the integration.
 - HomeLab Operations discovered the Lock It units. The existing Serve routes, portal, Job Scout, Mission Control, telemetry, and Pi-hole were checked after deployment. The Pi exposes CPU and I/O controllers. The configured cgroup memory ceilings are inactive on this boot. The process showed about 14 MiB resident and 25 MiB peak RSS. Windows HTTPS health checks measured 265 ms median. The Pi's disk-backed test measured 73.5 ms median and 112.5 ms p95 for an upload followed by a pull.
 - Deployment used verified OpenSSH over Tailscale. The temporary SSH key was removed, and the disposable HTTPS credential was revoked and confirmed rejected. Obtain authorized access for any later production work. Keep existing HomeLab units, routes, and databases outside the scope of Lock It changes.
+- Automatic enrollment was enabled for the verified workspace owner on December 7, 2026. HarshyPi runs Tailscale 1.104.7. Its private `/lock-it/api/v1/enroll` mount forwards to `unix:/run/lockit-sync/enroll.sock`, separate from the bearer-authenticated sync listener. The owner login resides in root-owned `/etc/lockit-sync/enrollment.env`. The prior daemon and proxy configuration are retained in `/var/backups/lockit-sync-enrollment.gZWTjXdV`. The owner-only Windows enrollment, credential reuse on retry, browser-origin rejection, and revocation were verified against the live service. [Automatic setup runbook](HOMELAB_DEPLOYMENT.md#automatic-windows-setup)
 
 ## Verified tests and commands
 
-The rollout passed TypeScript and lint checks, 47 Vitest tests, 8 Edge browser tests, 3 native Rust tests, and 7 Python API tests on Windows and HarshyPi. The Windows-to-Pi test used an isolated database over a private SSH tunnel and verified upload, pull, automatic restart, and idempotent retry. The live HTTPS test verified valid and revoked device credentials. Actual user enrollment and data transfer between two installed Windows desktops still need to be observed.
+The 0.3.1 rollout passed TypeScript and lint checks, 48 Vitest tests, 10 Edge browser tests, 3 native Rust tests, and 8 Python API tests on Windows and HarshyPi. HarshyPi ran the enrollment test on its real private Unix socket. The earlier Windows-to-Pi test used an isolated database over a private SSH tunnel and verified upload, pull, automatic restart, and idempotent retry. Actual user enrollment and data transfer between two installed Windows desktops still need to be observed.
 
 ```powershell
 npm.cmd run check
@@ -57,7 +59,7 @@ Set `LOCK_IT_TEST_PYTHON` to a working Python interpreter to include the real Py
 
 ## Remaining acceptance checks
 
-- Issue a separate credential for each Windows computer and enroll both through **Settings → Synchronization**. Confirm the previews before applying existing data. Exercise a task edit, check-in completion, and an offline edit in both directions. Confirm the same plan, check-in status, and score after reconnection.
+- Install 0.3.1 on two Windows computers signed in to Tailscale as the workspace owner. Complete the first-launch prompt, or use **Connect workspace** for an existing local workspace. Exercise a task edit, check-in completion, and an offline edit in both directions. Confirm the same plan, check-in status, and score after reconnection.
 - Observe the backup Windows computer's next scheduled encrypted Restic run and verify its restored archive includes the Lock It member. The Pi export and archive were verified independently during deployment.
 
 Update this file after materially changing the architecture, shipping an installer, deploying a service, or completing one of these checks. Keep command details and operational procedures in the linked guides.

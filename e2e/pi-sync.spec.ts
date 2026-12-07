@@ -1,19 +1,27 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { defaultPreferences, emptyWorkspace } from '../src/domain/model'
+import { projectWorkspace } from '../src/domain/piSync'
+import type { RemoteRecord } from '../src/domain/piState'
 
-test('enrolls from Settings, queues an offline task, and clears the queue after reconnecting', async ({ page }) => {
+const identity = { serverId: '1ca2fe0b-c60d-4f57-b082-c397d9d2e242', deviceId: '5cb21b07-89f9-401c-a3d6-a26af688a78a',
+  deviceName: 'Test laptop', schema: 1, policy: 1 }
+
+async function mockDesktop(page: Page, options: { fresh?: boolean; offline?: boolean; existingServerProfile?: boolean } = {}) {
   const initial = emptyWorkspace()
-  initial.preferences = { ...defaultPreferences(), name: 'Casey', zone: 'UTC' }
-  const identity = { serverId: '1ca2fe0b-c60d-4f57-b082-c397d9d2e242', deviceId: '5cb21b07-89f9-401c-a3d6-a26af688a78a',
-    deviceName: 'Test laptop', schema: 1, policy: 1 }
-  await page.addInitScript(({ data, device }) => {
-    localStorage.setItem('lock-it-mode', 'personal')
+  if (!options.fresh) initial.preferences = { ...defaultPreferences(), name: 'Casey', zone: 'UTC' }
+  const serverData = emptyWorkspace()
+  serverData.preferences = { ...defaultPreferences(), name: 'Saved Profile', zone: 'UTC', planning: '07:00' }
+  const profile = projectWorkspace(serverData, ['core']).get('profile:profile')!
+  const changes: RemoteRecord[] = options.existingServerProfile ? [{ ...profile, revision: 1, sequence: 1 }] : []
+  await page.addInitScript(({ data, device, fresh, offline, changes }) => {
+    if (!fresh) localStorage.setItem('lock-it-mode', 'personal')
+    if (offline) localStorage.setItem('pi-test-offline', '1')
     Object.defineProperty(navigator, 'userAgent', { value: 'Windows test WebView' })
     let saved: { revision: number; data: typeof data } = { revision: 1, data }
-    let sequence = 0
+    let sequence = changes.length
     let backedUp = false
     let credential = ''
-    const history: { sequence: number; scope: string }[] = []
+    const history: { sequence: number; scope: string }[] = [...changes]
     Object.assign(window, {
       isTauri: true,
       __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => undefined },
@@ -25,6 +33,7 @@ test('enrolls from Settings, queues an offline task, and clears the queue after 
         }) => {
           if (command === 'read_workspace') return saved
           if (command === 'write_workspace') {
+            if (args.data?.piSync && !backedUp) throw new Error('Missing enrollment backup')
             saved = { revision: saved.revision + 1, data: args.data! }
             return saved.revision
           }
@@ -35,6 +44,11 @@ test('enrolls from Settings, queues an offline task, and clears the queue after 
             return
           }
           if (command === 'pi_forget_credential') { credential = ''; return }
+          if (command === 'pi_auto_enroll') {
+            if (localStorage.getItem('pi-test-offline')) throw new Error('HarshyPi is unavailable.')
+            credential = 'native-fixture'
+            return device
+          }
           if (command === 'pi_request') {
             if (localStorage.getItem('pi-test-offline')) throw new Error('HarshyPi is unavailable.')
             if (!credential && !args.token) throw new Error('Missing device credential.')
@@ -54,7 +68,11 @@ test('enrolls from Settings, queues an offline task, and clears the queue after 
         },
       },
     })
-  }, { data: initial, device: identity })
+  }, { data: initial, device: identity, changes, fresh: options.fresh ?? false, offline: options.offline ?? false })
+}
+
+test('enrolls from Settings, queues an offline task, and clears the queue after reconnecting', async ({ page }) => {
+  await mockDesktop(page)
   await page.goto('/#/settings')
   const sync = page.locator('#synchronization')
   await sync.getByLabel('Device credential').fill('li_' + 'A'.repeat(43))
@@ -81,4 +99,37 @@ test('enrolls from Settings, queues an offline task, and clears the queue after 
   await sync.getByRole('button', { name: 'Sync now' }).click()
   await expect(pending).toHaveText('0')
   await expect(page.getByRole('link', { name: 'Synced. Open synchronization settings' })).toBeVisible()
+})
+
+test('first launch opens workspace setup and restores the profile automatically after reconnecting', async ({ page }) => {
+  await mockDesktop(page, { fresh: true, offline: true, existingServerProfile: true })
+  await page.goto('/')
+  const setup = page.getByRole('dialog', { name: 'Set up your workspace' })
+  await expect(setup).toBeVisible()
+  await setup.getByLabel('Display name').fill('New desktop')
+  await expect(setup.getByRole('checkbox', { name: 'Sync across my computers' })).toBeChecked()
+  await setup.getByRole('button', { name: 'Set up workspace' }).click()
+  await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible()
+  await expect(page.getByText('HarshyPi is unavailable.')).toBeVisible()
+  await expect(page.locator('.profile-name')).toHaveText('New desktop')
+
+  await page.evaluate(() => {
+    localStorage.removeItem('pi-test-offline')
+    window.dispatchEvent(new Event('online'))
+  })
+  await expect(page.getByRole('link', { name: 'Synced. Open synchronization settings' })).toBeVisible()
+  await expect(page.locator('.profile-name')).toHaveText('Saved Profile')
+  await expect(page.getByText('HarshyPi is unavailable.')).toHaveCount(0)
+})
+
+test('first launch can create a workspace just on this computer', async ({ page }) => {
+  await mockDesktop(page, { fresh: true, offline: true })
+  await page.goto('/')
+  const setup = page.getByRole('dialog', { name: 'Set up your workspace' })
+  await setup.getByLabel('Display name').fill('Local workspace')
+  await setup.getByRole('checkbox', { name: 'Sync across my computers' }).uncheck()
+  await setup.getByRole('button', { name: 'Create local workspace' }).click()
+  await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Connect workspace' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Use this computer only' })).toHaveCount(0)
 })

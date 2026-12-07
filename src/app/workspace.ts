@@ -7,9 +7,9 @@ import { nativeBatch, queueNotifications } from '../domain/notifications'
 import { liveChecks, schedulerWasInterrupted, wakingWindow } from '../domain/scheduling'
 import { recordScores } from '../domain/scoring'
 import { expandRecurring } from '../domain/tasks'
-import { setQuickAdd, setTray, systemNotifications } from '../services/native'
+import { setQuickAdd, setTray, systemNotifications, windowsDesktop } from '../services/native'
 import { repository, RevisionConflict, type WorkspaceMode } from '../services/database'
-import { captureSyncChanges } from '../domain/piSync'
+import { captureSyncChanges, preserveEditedSetupProfile } from '../domain/piSync'
 
 type Mutation = (data: Workspace, now: number) => void
 interface WorkspaceStore {
@@ -62,8 +62,9 @@ function reconcile(data: Workspace, now: number) {
 
 export const useWorkspace = create<WorkspaceStore>((set, get) => ({
   data: emptyWorkspace(), mode: 'personal', now: Date.now(), status: 'loading', error: '',
-  async load(mode = localStorage.getItem('lock-it-mode') === 'personal' ? 'personal' : 'demo') {
-    const choice = mode
+  async load(mode) {
+    const remembered = localStorage.getItem('lock-it-mode')
+    const choice = mode ?? (remembered === 'personal' || (remembered !== 'demo' && windowsDesktop) ? 'personal' : 'demo')
     set({ status: 'loading', error: '' })
     await serial(async () => {
       try {
@@ -102,6 +103,8 @@ export const useWorkspace = create<WorkspaceStore>((set, get) => ({
         change(data, now)
         if (state.mode === 'personal') {
           if (data.syncAccount && data.piSync) throw new Error('Choose one personal workspace synchronization provider.')
+          if (data.syncAccount && data.preferences) data.preferences.piSetup = 'off'
+          preserveEditedSetupProfile(state.data, data)
           if (!options?.piRemote) {
             reconcile(data, now)
             captureSyncChanges(state.data, data, now)

@@ -55,6 +55,24 @@ sudo systemctl enable --now lockit-sync-backup.timer
 
 ## Enroll devices
 
+### Automatic Windows setup
+
+Lock It 0.3.1 opens workspace setup on the first Windows launch. If **Sync across my computers** is selected, the app immediately saves the workspace locally, then connects in the background over Tailscale using the owner’s existing sign-in. A fresh computer restores the saved HarshyPi profile when one exists. A new workspace sends its core profile and settings to HarshyPi. Later edits and conflicting records use the normal merge rules. Optional private categories can be enabled in Settings.
+
+Enable this once for the private HarshyPi workspace. Stage `sync-server/server.py` and `deploy/harshypi/enable-automatic-enrollment.sh` in the same protected directory on HarshyPi. Run the following with the owner’s exact Tailscale login.
+
+```sh
+sudo /usr/bin/bash /path/to/staging/enable-automatic-enrollment.sh 'owner@example.com'
+```
+
+The script backs up the current daemon and Serve configuration, starts the enrollment socket at `/run/lockit-sync/enroll.sock`, and adds only the `/lock-it/api/v1/enroll` route on private port 8443. It restarts the Lock It service and rolls back the enrollment change if verification fails. The owner’s login is held in root-owned `/etc/lockit-sync/enrollment.env`. Each Windows device retains its own credential in Credential Manager. Other users and tagged devices require explicit provisioning under the existing private workspace policy.
+
+The app shows connection progress directly in the workspace. If the Pi is unreachable, the app retries while open and after a network connection returns. **Use this computer only** cancels automatic connection. Existing unlinked workspaces can choose **Connect workspace** in the sidebar. A client with an existing credential can continue using it normally.
+
+To turn off automatic enrollment, remove only the added `/lock-it/api/v1/enroll` Serve mount and the `20-automatic-enrollment.conf` drop-in, then reload systemd and restart `lockit-sync.service`. The runbook backup identifies the previous code and proxy configuration if they need to be restored.
+
+### Manual device credentials
+
 Run the enrollment command once per authorized computer. Transfer the credential through a trusted path directly into the app. Keep it out of logs, Git, and shared notes.
 
 ```sh

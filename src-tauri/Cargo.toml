@@ -1,6 +1,6 @@
 [package]
 name = "lock-it"
-version = "0.3.0"
+version = "0.3.1"
 description = "Local-first personal accountability"
 edition = "2021"
 
@@ -8,6 +8,8 @@ edition = "2021"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+base64 = "0.22"
+getrandom = "0.4"
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-autostart = "2"
 tauri-plugin-notification = "2"

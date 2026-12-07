@@ -114,6 +114,13 @@ function equal(left: unknown, right: unknown): boolean {
   return Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((key) => Object.hasOwn(b, key) && equal(a[key], b[key]))
 }
 
+export function preserveEditedSetupProfile(before: Workspace, after: Workspace) {
+  const previous = before.preferences, current = after.preferences
+  if (previous?.piSetup === 'new' && current?.piSetup === 'new' && !equal(profile.parse(previous), profile.parse(current))) {
+    current.piSetup = 'review'
+  }
+}
+
 function operation(state: PiSyncState, item: EntityRecord, now: number, resolution = false): SyncOperation {
   return { ...item, opId: newId(), deviceId: state.deviceId, schema: 1, timestamp: iso(now), resolution,
     baseRevision: state.heads[recordKey(item.kind, item.entity)]?.revision ?? 0, operation: item.payload ? 'put' : 'delete' }
@@ -314,9 +321,14 @@ export function previewCounts(data: Workspace, options: SyncOptions, heads: Reco
 }
 
 export function enrollWorkspace(data: Workspace, identity: SyncIdentity, url: string, options: SyncOptions,
-  heads: Record<string, RemoteRecord>, cursor: PiSyncState['cursor'], now: number) {
+  heads: Record<string, RemoteRecord>, cursor: PiSyncState['cursor'], now: number, restoreSavedProfile = false) {
   if (data.syncAccount || data.piSync) throw new Error('Disconnect the current workspace sync provider before enrolling.')
   if (previewCounts(data, options, heads).recurringDuplicates) throw new Error('Resolve duplicate recurring dates before enrolling.')
+  if (restoreSavedProfile && heads['profile:profile']?.payload) {
+    // The restored schedule will regenerate undelivered placeholders from local setup.
+    data.checks = data.checks.filter((check) => !/^(schedule|task):/.test(check.id) || check.status !== 'pending'
+      || check.servedAt || check.eligible || check.recoveredAt || check.answers || check.chat || check.at !== check.originalAt)
+  }
   const local = projectWorkspace(data, selectedScopes(options))
   const state: PiSyncState = { ...identity, ...options, url, enabled: true, lastSync: null, preferredReminder: null,
     cursor, heads, outbox: {}, conflicts: {}, reviewed: [] }
@@ -324,10 +336,11 @@ export function enrollWorkspace(data: Workspace, identity: SyncIdentity, url: st
   // Apply core check state before its private text and transcript.
   const incoming = Object.entries(heads).sort(([, a], [, b]) => Number(a.scope !== 'core') - Number(b.scope !== 'core'))
   for (const [key, remote] of incoming) {
-    if (!local.has(key)) applyRecord(data, remote)
+    if (!local.has(key) || (restoreSavedProfile && key === 'profile:profile')) applyRecord(data, remote)
     else if (!equal(local.get(key)?.payload, remote.payload)) state.conflicts[key] = remote
   }
   for (const [key, item] of local) if (!heads[key]) state.outbox[key] = operation(state, item, now)
+  if (data.preferences) data.preferences.piSetup = 'off'
   recomputeSyncedScores(data, now)
 }
 

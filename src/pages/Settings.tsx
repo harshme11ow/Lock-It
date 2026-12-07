@@ -8,6 +8,7 @@ import { defaultPreferences, emptyWorkspace, instant, iso, preferencesSchema, to
 import { atLocal, localDay, localTime } from '../domain/calendar'
 import { csv, download, exportWorkspace, importWorkspace } from '../services/database'
 import { diagnosticsKey, emptyDiagnostics, optionalCoach, setSessionToken, useAiDiagnostics } from '../services/ai'
+import { piAvailable } from '../services/piSync'
 import { desktop, desktopStatus, quitDesktop, setQuickAdd, setTray, startup, systemNotifications, type DesktopStatus } from '../services/native'
 
 const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
@@ -61,17 +62,18 @@ function CoachFields({ prefs, set }: { prefs: Preferences; set: (prefs: Preferen
   </div>
 }
 
-function Identity({ prefs, set }: { prefs: Preferences; set: (prefs: Preferences) => void }) {
+function Identity({ prefs, set, simple = false }: { prefs: Preferences; set: (prefs: Preferences) => void; simple?: boolean }) {
   return <div className="form-grid">
     <Field label="Display name"><input required maxLength={150} autoComplete="nickname" value={prefs.name} onChange={(event) => set({ ...prefs, name: event.target.value })} /></Field>
-    <Field label="Timezone" hint="Use an IANA timezone such as America/New_York."><input required list="common-zones" value={prefs.zone} onChange={(event) => set({ ...prefs, zone: event.target.value })} />
-      <datalist id="common-zones">{['UTC', ...Intl.supportedValuesOf('timeZone')].map((zone) => <option key={zone} value={zone} />)}</datalist></Field>
+    {!simple && <Field label="Timezone" hint="Use an IANA timezone such as America/New_York."><input required list="common-zones" value={prefs.zone} onChange={(event) => set({ ...prefs, zone: event.target.value })} />
+      <datalist id="common-zones">{['UTC', ...Intl.supportedValuesOf('timeZone')].map((zone) => <option key={zone} value={zone} />)}</datalist></Field>}
   </div>
 }
 
 export function Onboarding({ close }: { close: () => void }) {
   const { mutate } = useWorkspace()
   const [prefs, setPrefs] = useState(defaultPreferences)
+  const [connect, setConnect] = useState(piAvailable)
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   return <Modal title="Set up your workspace" close={close}><form className="dialog-body form-stack" onSubmit={async (event) => {
@@ -80,15 +82,26 @@ export function Onboarding({ close }: { close: () => void }) {
     if (!validated.success) { setError(validated.error.issues[0].message); return }
     setSaving(true)
     const notifications = prefs.notifications && await systemNotifications.requestPermission().catch(() => false)
-    if (await mutate((draft) => { draft.preferences = { ...validated.data, notifications } })) close()
+    if (await mutate((draft) => {
+      draft.preferences = { ...validated.data, notifications, piSetup: connect ? 'new' : 'off' }
+    })) close()
     else { setError(useWorkspace.getState().error); setSaving(false) }
   }}>
-    <p>Create a local workspace. You can change these preferences in Settings.</p>
-    <Identity prefs={prefs} set={setPrefs} />
-    <Schedule prefs={prefs} set={setPrefs} compact />
-    <CoachFields prefs={prefs} set={setPrefs} />
+    {!piAvailable && <p>Create a local workspace. You can change these preferences in Settings.</p>}
+    <Identity prefs={prefs} set={setPrefs} simple={piAvailable} />
+    {piAvailable ? <>
+      <label className="checkbox-row"><input type="checkbox" checked={connect} onChange={(event) => setConnect(event.target.checked)} /> Sync across my computers</label>
+      <p className="muted">Lock It will find or create your workspace on HarshyPi when Tailscale is connected. Your work saves on this computer right away.</p>
+      <details className="settings-details"><summary>Schedule and coaching options</summary><div className="onboarding-options form-stack">
+        <Schedule prefs={prefs} set={setPrefs} compact />
+        <CoachFields prefs={prefs} set={setPrefs} />
+      </div></details>
+    </> : <>
+      <Schedule prefs={prefs} set={setPrefs} compact />
+      <CoachFields prefs={prefs} set={setPrefs} />
+    </>}
     {desktop && <label className="checkbox-row"><input type="checkbox" checked={prefs.notifications} onChange={(event) => setPrefs({ ...prefs, notifications: event.target.checked })} /> Enable desktop notifications</label>}
-    <ErrorText>{error}</ErrorText><div className="button-row end"><Button type="submit" disabled={saving}>{saving ? 'Creating…' : 'Create local workspace'}</Button></div>
+    <ErrorText>{error}</ErrorText><div className="button-row end"><Button type="submit" disabled={saving}>{saving ? 'Creating…' : connect ? 'Set up workspace' : 'Create local workspace'}</Button></div>
   </form></Modal>
 }
 
@@ -141,7 +154,7 @@ export default function Settings() {
           setNotice('Desktop notifications are disabled by the operating system.')
         }
       }
-      if (await mutate((draft) => { draft.preferences = clean.data })) {
+      if (await mutate((draft) => { draft.preferences = { ...clean.data, piSetup: draft.preferences?.piSetup ?? 'off' } })) {
         setPrefs(clean.data)
         if (mode === 'personal' && desktop) {
           await setTray(clean.data.tray)
@@ -249,7 +262,7 @@ export default function Settings() {
       <section className="panel padded-panel form-stack"><PanelTitle title="Desktop diagnostics" icon={<HardDrive size={17} />} />
         <dl className="diagnostics-grid">
           <div><dt>Workspace storage</dt><dd>{desktop ? 'SQLite' : 'IndexedDB preview'}</dd></div>
-          <div><dt>Version</dt><dd>{native?.version ?? '0.3.0'}</dd></div>
+          <div><dt>Version</dt><dd>{native?.version ?? '0.3.1'}</dd></div>
           <div><dt>Scheduler last saved</dt><dd>{data.schedulerObservedAt ? new Date(data.schedulerObservedAt).toLocaleString() : '—'}</dd></div>
           {desktop && <><div><dt>Tray behavior</dt><dd>{native?.tray ? 'Keep running in tray' : 'Close to quit'}</dd></div>
             <div><dt>System notification permission</dt><dd>{native?.notificationPermission === 'not-requested' ? 'No toast sent yet' : native?.notificationPermission ?? 'unavailable'}{native?.notificationError ? ' · ' + native.notificationError : ''}</dd></div>

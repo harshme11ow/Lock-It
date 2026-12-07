@@ -5,6 +5,7 @@ import { enable, disable, isEnabled } from '@tauri-apps/plugin-autostart'
 import { type NotificationService } from '../domain/notifications'
 
 export const desktop = isTauri()
+export const windowsDesktop = desktop && navigator.userAgent.includes('Windows')
 
 export interface DesktopStatus {
   version: string

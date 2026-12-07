@@ -35,6 +35,7 @@ export const preferencesSchema = z.object({
   penalty: z.number().int().min(0).max(100), penaltyCap: z.number().int().min(0).max(100),
   defaultScored: z.boolean(), timeFormat: z.enum(['system', '12h', '24h']),
   dateFormat: z.enum(['long', 'short']).default('long'), lowMotion: z.boolean().default(false),
+  piSetup: z.enum(['off', 'new', 'review']).default('off'),
   ai: z.object({ provider: z.enum(['rules', 'ollama']), url: z.url(), model: z.string().trim().max(150), localOnly: z.boolean(), memory: z.boolean().default(false) }),
 })
 
@@ -173,6 +174,7 @@ export const defaultPreferences = (): Preferences => ({
     weekdays: [0, 1, 2, 3, 4, 5, 6], overrides: {}, pauseUntil: null, grace: 30 },
   planning: '08:30', notifications: false, tray: false, quickAdd: false, tone: 'Professional', intensity: 3,
   penalty: 2, penaltyCap: 10, defaultScored: true, timeFormat: 'system', dateFormat: 'long', lowMotion: false,
+  piSetup: 'off',
   ai: { provider: 'rules', url: 'http://127.0.0.1:11434', model: '', localOnly: true, memory: false },
 })
 export const emptyWorkspace = (): Workspace => ({

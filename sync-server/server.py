@@ -2,7 +2,7 @@
 
 import argparse
 from collections import defaultdict, deque
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -11,6 +11,8 @@ import os
 from pathlib import Path
 import re
 import secrets
+import socket
+import socketserver
 import sqlite3
 import threading
 import time
@@ -431,18 +433,18 @@ def exchange(db, device, body):
         raise
 
 
-class Server(ThreadingHTTPServer):
+class BoundedRequests:
     daemon_threads = True
     request_queue_size = 8
 
-    def __init__(self, port, database):
+    def __init__(self, address, database):
         self.database = database
         self.started = time.monotonic()
         self.errors = 0
         self.slots = threading.BoundedSemaphore(4)
         self.lock = threading.Lock()
         self.requests = defaultdict(deque)
-        super().__init__(('127.0.0.1', port), Handler)
+        super().__init__(address, Handler)
 
     def process_request(self, request, address):
         if not self.slots.acquire(blocking=False):
@@ -478,6 +480,77 @@ class Server(ThreadingHTTPServer):
                 return False
             hits.append(now)
             return True
+
+
+class Server(BoundedRequests, ThreadingHTTPServer):
+    def __init__(self, port, database):
+        super().__init__(('127.0.0.1', port), database)
+
+
+class EnrollmentServer(BoundedRequests, socketserver.ThreadingTCPServer):
+    """Accept proxy identity on the owner-only Unix socket."""
+
+    def __init__(self, path, database, owner_login):
+        self.owner_login = owner_login
+        if not hasattr(socket, 'AF_UNIX'):
+            raise RuntimeError('Automatic enrollment requires Unix sockets.')
+        self.address_family = socket.AF_UNIX
+        parent = path.parent.stat()
+        if os.name == 'posix' and (parent.st_mode & 0o077 or parent.st_uid != os.getuid()):
+            raise RuntimeError('The enrollment socket directory must be private and owned by Lock It.')
+        if path.exists() or path.is_symlink():
+            raise RuntimeError('The enrollment socket path already exists.')
+        self.bound_socket = None
+        super().__init__(str(path), database)
+        self.bound_socket = path
+        path.chmod(0o600)
+
+    def server_close(self):
+        super().server_close()
+        if self.bound_socket is not None:
+            self.bound_socket.unlink(missing_ok=True)
+
+
+@contextmanager
+def enrollment_listener(path, database, owner_login):
+    if not owner_login:
+        yield
+        return
+    with EnrollmentServer(path, database, owner_login) as server:
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            yield
+        finally:
+            server.shutdown()
+            worker.join()
+
+
+def device_identity(db, device):
+    server_id = db.execute("SELECT value FROM meta WHERE name='id'").fetchone()[0]
+    return {'serverId': server_id, 'deviceId': device['id'], 'deviceName': device['name'],
+            'schema': SCHEMA, 'policy': POLICY}
+
+
+def register_device(db, name, token):
+    """Use the same credential and device identity when a setup request is retried."""
+    fingerprint = sha256(token.encode()).hexdigest()
+    db.execute('BEGIN IMMEDIATE')
+    try:
+        row = db.execute('SELECT id, name, revoked FROM devices WHERE token_hash=?',
+                         (fingerprint,)).fetchone()
+        if row:
+            require(row['revoked'] is None, 'revoked_device', 403)
+            device = row
+        else:
+            device = {'id': str(uuid4()), 'name': name}
+            db.execute('INSERT INTO devices VALUES (?,?,?,?,NULL)',
+                       (device['id'], name, fingerprint, stamp()))
+        db.commit()
+        return device_identity(db, device)
+    except BaseException:
+        db.rollback()
+        raise
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -518,11 +591,43 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         self.route()
 
+    def read_json(self, maximum_size):
+        require(not self.headers.get('Transfer-Encoding') and self.headers.get_content_type() == 'application/json')
+        sizes = self.headers.get_all('Content-Length', [])
+        require(len(sizes) == 1 and sizes[0].isascii() and sizes[0].isdecimal() and len(sizes[0]) < 10,
+                'invalid_length', 411)
+        size = int(sizes[0])
+        require(0 < size <= maximum_size, 'payload_too_large', 413)
+        data = self.rfile.read(size)
+        require(len(data) == size, 'invalid_length')
+        try:
+            return json.loads(data, parse_constant=lambda value: (_ for _ in ()).throw(ValueError(value)))
+        except (ValueError, RecursionError):
+            raise HTTPError(400, 'invalid_json') from None
+
+    def enroll_device(self, route):
+        require(self.command == 'POST' and route in ('/', '/api/v1/enroll'), 'route_not_found', 404)
+        require(self.server.allow('enrollment', 30), 'rate_limit', 429)
+        body = self.read_json(1024)
+        require(not self.headers.get('Origin') and not self.headers.get('Sec-Fetch-Site'),
+                'native_enrollment_required', 403)
+        require(self.headers.get_all('Tailscale-User-Login', []) == [self.server.owner_login],
+                'owner_login_required', 403)
+        require(type(body) is dict and body.keys() == {'deviceName', 'token'})
+        name, token = body['deviceName'], body['token']
+        require(type(name) is str and 1 <= len(name.strip()) <= 64 and name.isprintable())
+        require(type(token) is str and TOKEN.fullmatch(token))
+        with closing(open_db(self.server.database)) as db:
+            self.send_json(200, register_device(db, name.strip(), token))
+
     def route(self):
         try:
             path = urlsplit(self.path)
             require(not path.query and not path.fragment, 'route_not_found', 404)
             route = path.path.removeprefix('/lock-it')
+            if isinstance(self.server, EnrollmentServer):
+                self.enroll_device(route)
+                return
             method = self.command
             require((method, route) in {('GET', '/api/v1/health'), ('GET', '/api/v1/device'),
                                         ('POST', '/api/v1/exchange')}, 'route_not_found', 404)
@@ -534,23 +639,11 @@ class Handler(BaseHTTPRequestHandler):
                 return
             with closing(open_db(self.server.database)) as db:
                 device = self.authenticate(db)
-                server_id = db.execute("SELECT value FROM meta WHERE name='id'").fetchone()[0]
-                identity = {'serverId': server_id, 'deviceId': device['id'], 'deviceName': device['name'],
-                            'schema': SCHEMA, 'policy': POLICY}
+                identity = device_identity(db, device)
                 if route == '/api/v1/device':
                     self.send_json(200, identity)
                     return
-                require(not self.headers.get('Transfer-Encoding') and self.headers.get_content_type() == 'application/json')
-                size = self.headers.get('Content-Length', '')
-                require(size.isdecimal() and len(size) < 10, 'invalid_length', 411)
-                size = int(size)
-                require(0 < size <= MAX_BODY, 'payload_too_large', 413)
-                data = self.rfile.read(size)
-                require(len(data) == size, 'invalid_length')
-                try:
-                    body = json.loads(data, parse_constant=lambda value: (_ for _ in ()).throw(ValueError(value)))
-                except (ValueError, RecursionError):
-                    raise HTTPError(400, 'invalid_json') from None
+                body = self.read_json(MAX_BODY)
                 self.send_json(200, {**identity, **exchange(db, device['id'], body)})
         except HTTPError as error:
             self.send_json(error.status, {'error': error.code})
@@ -597,6 +690,7 @@ def main():
     commands = parser.add_subparsers(dest='command', required=True)
     serve = commands.add_parser('serve')
     serve.add_argument('--port', type=int, default=8789)
+    serve.add_argument('--enrollment-socket', type=Path, default=Path('/run/lockit-sync/enroll.sock'))
     enroll = commands.add_parser('enroll')
     enroll.add_argument('name')
     revoke = commands.add_parser('revoke')
@@ -611,7 +705,11 @@ def main():
         parser.error('the sync database must already exist')
     initialize(args.db)
     if args.command == 'serve':
-        with Server(args.port, args.db) as server:
+        owner_login = os.environ.get('LOCK_IT_ENROLL_LOGIN', '').strip()
+        if owner_login and (len(owner_login) > 254 or '@' not in owner_login or
+                            not owner_login.isascii() or any(character.isspace() for character in owner_login)):
+            parser.error('LOCK_IT_ENROLL_LOGIN must be the exact Tailscale login for the workspace owner')
+        with Server(args.port, args.db) as server, enrollment_listener(args.enrollment_socket, args.db, owner_login):
             print(f'Lock It sync listening on 127.0.0.1:{server.server_port}', flush=True)
             server.serve_forever()
         return

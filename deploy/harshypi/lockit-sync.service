@@ -8,6 +8,8 @@ User=lockit-sync
 Group=lockit-sync
 StateDirectory=lock-it
 StateDirectoryMode=0700
+RuntimeDirectory=lockit-sync
+RuntimeDirectoryMode=0700
 WorkingDirectory=/opt/lock-it-sync
 Environment=LOCK_IT_PORT=8789
 EnvironmentFile=-/etc/default/lockit-sync

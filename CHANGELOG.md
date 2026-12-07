@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1
+
+- Open workspace setup on the first Windows launch, with a local-only option and automatic HarshyPi connection when enabled for the workspace owner.
+- Restore an existing HarshyPi profile on a fresh computer and retry in the background when the Pi or Tailscale is unavailable.
+
 ## 0.3.0
 
 - Added private HarshyPi synchronization with durable offline uploads, incremental downloads, device enrollment, conflict review, and opt-in private records.

@@ -5,9 +5,9 @@ import { applyExchange, enrollWorkspace, previewCounts, projectWorkspace, record
 import { exchangeSchema, identitySchema, type PiSyncState, type RemoteRecord, type SyncIdentity, type SyncOperation,
   type SyncOptions, type SyncScope } from '../domain/piState'
 import { iso } from '../domain/model'
-import { desktop } from './native'
+import { windowsDesktop } from './native'
 
-export const piAvailable = desktop && navigator.userAgent.includes('Windows')
+export const piAvailable = windowsDesktop
 export const defaultSyncUrl = 'https://harshypi.taildac125.ts.net:8443/lock-it/api/v1'
 type Phase = 'idle' | 'uploading' | 'downloading' | 'synced' | 'offline' | 'unavailable'
 export const usePiConnection = create<{ phase: Phase; error: string; lastSuccess: number }>(() => ({
@@ -56,7 +56,7 @@ export interface EnrollmentPreview {
   local: string
 }
 
-export async function previewEnrollment(input: string, token: string, options: SyncOptions): Promise<EnrollmentPreview> {
+export async function previewEnrollment(input: string, token: string | undefined, options: SyncOptions): Promise<EnrollmentPreview> {
   const url = normalizeSyncUrl(input)
   const identity = await testPiConnection(url, token)
   const heads: Record<string, RemoteRecord> = {}
@@ -86,7 +86,19 @@ export async function previewEnrollment(input: string, token: string, options: S
     local: JSON.stringify([...projectWorkspace(data, selectedScopes(options))]) }
 }
 
-export async function confirmEnrollment(preview: EnrollmentPreview, token: string) {
+let confirming = false
+
+export async function confirmEnrollment(preview: EnrollmentPreview, token?: string) {
+  if (confirming) throw new Error('A connection is already being set up.')
+  confirming = true
+  try {
+    await saveEnrollment(preview, token)
+  } finally {
+    confirming = false
+  }
+}
+
+async function saveEnrollment(preview: EnrollmentPreview, token?: string) {
   const current = useWorkspace.getState()
   const { url, identity, options, heads, cursor, local } = preview
   if (current.mode !== 'personal' || current.data.piSync || current.data.syncAccount) throw new Error('Open an unlinked personal workspace.')
@@ -94,16 +106,22 @@ export async function confirmEnrollment(preview: EnrollmentPreview, token: strin
   if (authenticated.deviceId !== identity.deviceId || authenticated.serverId !== identity.serverId) {
     throw new Error('The device or server changed. Create a new preview.')
   }
+  if (!token && !automaticSetupPending()) return
   await invoke('pi_backup_workspace')
-  await invoke('pi_store_credential', { url, token })
+  if (token) await invoke('pi_store_credential', { url, token })
   const ok = await current.mutate((draft, now) => {
+    if (useWorkspace.getState().mode !== 'personal' || (!token && !automaticSetupPending())) {
+      throw new Error('The workspace setup changed. Try connecting again.')
+    }
     if (local !== JSON.stringify([...projectWorkspace(draft, selectedScopes(options))])) {
       throw new Error('Local records changed during the preview. Refresh it before enrolling.')
     }
-    enrollWorkspace(draft, identity, url, options, heads, cursor, now)
-  }, { piRemote: true })
+    enrollWorkspace(draft, identity, url, options, heads, cursor, now, !token && draft.preferences?.piSetup === 'new')
+  }, { piRemote: true, background: !token })
   if (!ok) {
-    await invoke('pi_forget_credential', { url }).catch(() => undefined)
+    if (token && !useWorkspace.getState().data.piSync) {
+      await invoke('pi_forget_credential', { url }).catch(() => undefined)
+    }
     throw new Error(useWorkspace.getState().error || 'Could not enroll the workspace.')
   }
 }
@@ -115,10 +133,79 @@ export async function disconnectPi() {
   // Preserve the original queue and conflicts in a consistent local copy.
   await invoke('pi_backup_workspace')
   await invoke('pi_forget_credential', { url: state.url })
-  if (!await mutate((draft) => { draft.piSync = null }, { piRemote: true })) {
+  if (!await mutate((draft) => {
+    draft.piSync = null
+    if (draft.preferences) draft.preferences.piSetup = 'off'
+  }, { piRemote: true })) {
     throw new Error('The credential was removed. Retry disconnecting to clear the local connection.')
   }
   update({ phase: 'idle', error: '', lastSuccess: 0 })
+}
+
+type WorkspaceState = ReturnType<typeof useWorkspace.getState>
+function automaticSetupPending(state: WorkspaceState = useWorkspace.getState()) {
+  return state.status === 'ready' && state.mode === 'personal' && Boolean(state.data.preferences &&
+    state.data.preferences.piSetup !== 'off' && !state.data.piSync && !state.data.syncAccount)
+}
+
+export const usePiEnrollment = create<{ connecting: boolean; error: string }>(() => ({ connecting: false, error: '' }))
+let enrolling: Promise<void> | undefined
+
+export function connectPiAutomatically() {
+  if (enrolling) return enrolling
+  if (!piAvailable || !automaticSetupPending()) return Promise.resolve()
+  if (!navigator.onLine) {
+    usePiEnrollment.setState({ error: 'Connect to your network and Tailscale. Lock It will retry.' })
+    return Promise.resolve()
+  }
+  usePiEnrollment.setState({ connecting: true, error: '' })
+  enrolling = (async () => {
+    try {
+      const identity = identitySchema.parse(await invoke('pi_auto_enroll', { url: defaultSyncUrl }))
+      if (!automaticSetupPending()) return
+      const preview = await previewEnrollment(defaultSyncUrl, undefined, { interval: 45, scopes: [] })
+      if (!automaticSetupPending()) return
+      if (preview.identity.serverId !== identity.serverId || preview.identity.deviceId !== identity.deviceId) {
+        throw new Error('The server or device identity changed during setup.')
+      }
+      await confirmEnrollment(preview)
+    } catch (error) {
+      if (automaticSetupPending()) usePiEnrollment.setState({ error: syncError(error) })
+    } finally {
+      enrolling = undefined
+      usePiEnrollment.setState({ connecting: false })
+    }
+  })()
+  return enrolling
+}
+
+export function startPiEnrollment() {
+  if (!piAvailable) return () => undefined
+  let timer: number | undefined
+  let disposed = false
+  function schedule(delay: number) {
+    window.clearTimeout(timer)
+    if (!disposed && automaticSetupPending()) {
+      timer = window.setTimeout(() => {
+        void connectPiAutomatically().finally(() => schedule(document.hidden ? 120_000 : 45_000))
+      }, delay)
+    }
+  }
+  const unsubscribe = useWorkspace.subscribe((current, previous) => {
+    if (automaticSetupPending(current) === automaticSetupPending(previous)) return
+    if (!automaticSetupPending(current)) usePiEnrollment.setState({ error: '' })
+    else if (!navigator.onLine) usePiEnrollment.setState({ error: 'Connect to your network and Tailscale. Lock It will retry.' })
+    schedule(0)
+  })
+  const online = () => schedule(150)
+  window.addEventListener('online', online)
+  schedule(0)
+  return () => {
+    disposed = true
+    window.clearTimeout(timer)
+    unsubscribe()
+    window.removeEventListener('online', online)
+  }
 }
 
 function batch(state: PiSyncState, scope: SyncScope) {

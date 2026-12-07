@@ -423,6 +423,7 @@ fn main() {
             read_workspace,
             write_workspace,
             pi_sync::pi_request,
+            pi_sync::pi_auto_enroll,
             pi_sync::pi_store_credential,
             pi_sync::pi_forget_credential,
             pi_sync::pi_backup_workspace,
