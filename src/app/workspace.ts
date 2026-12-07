@@ -1,13 +1,13 @@
 import { create } from 'zustand'
-import { localDay } from '../domain/calendar'
+import { addDays, localDay } from '../domain/calendar'
 import { demoWorkspace } from '../domain/demo'
 import { elapsedFocus, finishFocus } from '../domain/focus'
 import { emptyWorkspace, instant, iso, newId, type Workspace } from '../domain/model'
-import { queueNotifications } from '../domain/notifications'
+import { nativeBatch, queueNotifications } from '../domain/notifications'
 import { liveChecks, wakingWindow } from '../domain/scheduling'
 import { recordScores } from '../domain/scoring'
 import { expandRecurring } from '../domain/tasks'
-import { setTray, systemNotifications } from '../services/native'
+import { setQuickAdd, setTray, systemNotifications } from '../services/native'
 import { repository, RevisionConflict, type WorkspaceMode } from '../services/database'
 
 type Mutation = (data: Workspace, now: number) => void
@@ -18,13 +18,15 @@ interface WorkspaceStore {
   status: 'loading' | 'ready' | 'failed'
   error: string
   load: (mode?: WorkspaceMode) => Promise<void>
-  mutate: (change: Mutation, options?: { remote?: boolean }) => Promise<boolean>
-  tick: () => void
+  mutate: (change: Mutation, options?: { remote?: boolean; background?: boolean }) => Promise<boolean>
+  tick: (force?: boolean) => void
   clearError: () => void
 }
 
 let revision = 0
 let operations = Promise.resolve()
+let lastObservation: number | null = null
+let lastQueuedTick = 0
 function serial(work: () => Promise<void>) {
   operations = operations.then(work, work)
   return operations
@@ -33,8 +35,14 @@ function serial(work: () => Promise<void>) {
 function reconcile(data: Workspace, now: number) {
   if (!data.preferences) return
   expandRecurring(data, localDay(now, data.preferences.zone), now)
-  liveChecks(data, now)
+  const prior = data.schedulerObservedAt ? instant(data.schedulerObservedAt) : null
+  const eventsBefore = data.scoreEvents.length
+  liveChecks(data, now, { lastAt: lastObservation ?? prior, reopening: lastObservation === null })
   recordScores(data, now)
+  if (prior === null || now < prior || now - prior >= 60_000 || data.scoreEvents.length !== eventsBefore
+    || data.checks.some((entry) => entry.servedAt === iso(now) || entry.recoveredAt === iso(now))) {
+    data.schedulerObservedAt = iso(now)
+  }
   queueNotifications(data, now)
   const running = data.sessions.find((session) => !session.endedAt && session.target && elapsedFocus(session, now) >= session.target)
   if (running) {
@@ -58,14 +66,17 @@ export const useWorkspace = create<WorkspaceStore>((set, get) => ({
         const data = choice === 'demo' && !saved.revision ? sample.data : saved.data
         const now = choice === 'demo' ? sample.now : Date.now()
         revision = saved.revision
+        lastObservation = null
+        lastQueuedTick = 0
         localStorage.setItem('lock-it-mode', choice)
         set({ mode: choice, data, now, status: 'ready' })
-        if (choice === 'personal') void setTray(data.preferences?.tray ?? false).catch(() => undefined)
+        void setTray(choice === 'personal' && (data.preferences?.tray ?? false)).catch(() => undefined)
+        void setQuickAdd(choice === 'personal' && (data.preferences?.quickAdd ?? false)).catch(() => undefined)
       } catch {
         set({ status: 'failed', error: 'Lock It could not open the workspace. Your saved data has been preserved.' })
       }
     })
-    if (choice === 'personal') await get().mutate(() => undefined)
+    if (choice === 'personal') await get().mutate(() => undefined, { background: true })
   },
   async mutate(change, options) {
     let success = false
@@ -74,7 +85,7 @@ export const useWorkspace = create<WorkspaceStore>((set, get) => ({
       if (state.status !== 'ready') return
       const data = structuredClone(state.data)
       const now = state.mode === 'demo' ? state.now : Date.now()
-      set({ error: '' })
+      if (!options?.background) set({ error: '' })
       try {
         change(data, now)
         if (state.mode !== 'demo') reconcile(data, now)
@@ -93,7 +104,7 @@ export const useWorkspace = create<WorkspaceStore>((set, get) => ({
           if (state.mode === 'personal') {
             const prefs = data.preferences
             const today = prefs ? localDay(now, prefs.zone) : ''
-            const awake = prefs && [today, localDay(now - 86_400_000, prefs.zone)].some((day) => {
+            const awake = prefs && today && [today, addDays(today, -1)].some((day) => {
               const [start, end] = wakingWindow(day, prefs)
               return now >= start && now < end
             })
@@ -101,13 +112,14 @@ export const useWorkspace = create<WorkspaceStore>((set, get) => ({
               const known = new Set(state.data.notifications.map((entry) => entry.id))
               void systemNotifications.permitted().then(async (granted) => {
                 if (!granted) return
-                for (const notice of data.notifications.filter((item) => !known.has(item.id))) {
-                  await systemNotifications.notify(notice.title, notice.body, notice.path)
+                for (const notice of nativeBatch(data.notifications.filter((item) => !known.has(item.id)), now)) {
+                  await systemNotifications.notify(notice.title, notice.body, notice.path).catch(() => undefined)
                 }
               }).catch(() => undefined)
             }
           }
         }
+        if (state.mode === 'personal' && data.preferences) lastObservation = now
         success = true
       } catch (error) {
         if (error instanceof RevisionConflict) {
@@ -119,12 +131,15 @@ export const useWorkspace = create<WorkspaceStore>((set, get) => ({
     })
     return success
   },
-  tick() {
-    const { status, mode, mutate, now } = get()
+  tick(force) {
+    const { status, mode, mutate } = get()
     if (status !== 'ready' || mode === 'demo') return
     const current = Date.now()
     set({ now: current })
-    if (Math.floor(current / 15000) !== Math.floor(now / 15000)) void mutate(() => undefined)
+    if (current < lastQueuedTick || current - lastQueuedTick >= (force ? 1000 : 15_000)) {
+      lastQueuedTick = current
+      void mutate(() => undefined, { background: true })
+    }
   },
   clearError: () => set({ error: '' }),
 }))

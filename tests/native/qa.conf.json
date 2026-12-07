@@ -1,0 +1,7 @@
+{
+  "productName": "Lock It QA",
+  "identifier": "com.lockit.accountability.qa",
+  "app": {
+    "windows": [{ "label": "main", "title": "Lock It QA", "width": 1370, "height": 900, "minWidth": 420, "minHeight": 560 }]
+  }
+}

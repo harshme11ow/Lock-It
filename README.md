@@ -4,7 +4,7 @@ A Windows-first desktop planner with structured accountability. Lock a daily pla
 
 ## Development
 
-Install Node.js 22.13 or newer, Rust stable (MSVC target on Windows), the Visual Studio C++ build tools with a Windows SDK, and WebView2. Open the repository in VS Code and run:
+Install Node.js 22.13 or newer, stable Rust for `x86_64-pc-windows-msvc`, Visual Studio C++ Build Tools with a Windows SDK, and WebView2. Use Visual Studio Developer PowerShell for native builds so `cl.exe`, `link.exe`, and the SDK are on that shell's PATH. From the repository:
 
 ```powershell
 npm.cmd ci
@@ -20,14 +20,14 @@ npm.cmd test
 npx.cmd playwright install chromium
 npm.cmd run test:e2e
 npm.cmd run build
-npm.cmd run tauri build
+npm.cmd run tauri build -- --bundles nsis
 ```
 
-See [Windows prerequisites](https://v2.tauri.app/start/prerequisites/) and the [development report](docs/DEVELOPMENT_REPORT.md) for validated commands and current limitations.
+The x64 NSIS installer is written to `src-tauri/target/release/bundle/nsis/`. The [v0.2 development report](docs/V0.2_REPORT.md) records the artifact and verified behavior. The [Windows acceptance guide](docs/DESKTOP_ACCEPTANCE.md) covers isolated upgrade tests and manual sleep, notification activation, and Windows-shell checks. [Tauri Windows prerequisites](https://v2.tauri.app/start/prerequisites/)
 
 ## Optional services
 
-The built-in rules coach works offline. Start Ollama separately, install a model you choose, and enter its name and URL in Settings. See [AI engine](docs/AI_ENGINE.md).
+The built-in rules coach works offline. If you already run Ollama, enter its installed model and URL in Settings. See the [AI guide](docs/AI_ENGINE.md) for diagnostics and the repeatable benchmark.
 
 To configure the online workspace, copy `.env.example` to `.env.local`, use a Supabase project's URL and publishable key, and apply the checked-in migrations to an approved project. See [database setup](docs/DATABASE.md) and [privacy](docs/PRIVACY.md).
 
@@ -36,4 +36,5 @@ To configure the online workspace, copy `.env.example` to `.env.local`, use a Su
 - [Architecture](docs/ARCHITECTURE.md)
 - [Scoring](docs/SCORING.md)
 - [Implementation roadmap](docs/ROADMAP.md)
+- [Daily accountability sync design](docs/SYNCHRONIZATION.md)
 - [Changelog](CHANGELOG.md)

@@ -6,9 +6,30 @@ import { type NotificationService } from '../domain/notifications'
 
 export const desktop = isTauri()
 
+export interface DesktopStatus {
+  version: string
+  tray: boolean
+  windowVisible: boolean
+  quickAddRegistered: boolean
+  notificationPermission: 'enabled' | 'disabled' | 'unavailable'
+  notificationError: string | null
+}
+
+export const desktopStatus = () => invoke<DesktopStatus>('desktop_status')
+export const setQuickAdd = (enabled: boolean) => desktop ? invoke<void>('set_quick_add', { enabled }) : Promise.resolve()
+export const quitDesktop = () => invoke<void>('quit_lock_it')
+
 export const systemNotifications: NotificationService = {
-  permitted: () => desktop ? isPermissionGranted() : Promise.resolve(false),
-  requestPermission: async () => desktop && await requestPermission() === 'granted',
+  async permitted() {
+    if (!desktop) return false
+    if (navigator.userAgent.includes('Windows')) return (await desktopStatus()).notificationPermission === 'enabled'
+    return isPermissionGranted()
+  },
+  async requestPermission() {
+    if (!desktop) return false
+    if (navigator.userAgent.includes('Windows')) return systemNotifications.permitted()
+    return await requestPermission() === 'granted'
+  },
   async notify(title, body, path) {
     if (desktop) await invoke('notify_desktop', { title, body, path })
   },
@@ -28,4 +49,22 @@ export function onNativeNotification(open: (path: string) => void) {
   if (!desktop) return () => undefined
   const registration = listen<string>('lock-it-notification', ({ payload }) => open(payload))
   return () => { void registration.then((unlisten) => unlisten()).catch(() => undefined) }
+}
+
+export function onNativeHeartbeat(reconcile: () => void) {
+  if (!desktop) return () => undefined
+  // Keep the personal WebView responsive while hidden. The Rust timer also wakes the
+  // application event loop so JS timeout throttling cannot be the only scheduler input.
+  let release: (() => void) | undefined
+  const guarded = new AbortController()
+  if (navigator.locks) {
+    void navigator.locks.request('lock-it-background-scheduler', { signal: guarded.signal },
+      () => new Promise<void>((resolve) => { release = resolve })).catch(() => undefined)
+  }
+  const registration = listen('lock-it-heartbeat', reconcile)
+  return () => {
+    guarded.abort()
+    release?.()
+    void registration.then((unlisten) => unlisten()).catch(() => undefined)
+  }
 }

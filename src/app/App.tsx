@@ -4,9 +4,11 @@ import { Activity, Bell, CalendarDays, ChartNoAxesCombined, ChevronDown, CircleC
 import { useWorkspace } from './workspace'
 import { defaultPreferences, instant } from '../domain/model'
 import { formatDay, formatTime, localDay } from '../domain/calendar'
-import { Button, Empty } from '../components/ui'
+import { Button, Empty, Modal } from '../components/ui'
 import { refreshOnline, social, useOnline } from '../services/social'
-import { onNativeNotification } from '../services/native'
+import { onNativeHeartbeat, onNativeNotification } from '../services/native'
+import { checkInPath, validNotificationPath } from '../domain/notifications'
+import { nextActionableCheck } from '../domain/scheduling'
 import Settings, { Onboarding } from '../pages/Settings'
 
 const Overview = lazy(() => import('../pages/Overview'))
@@ -39,6 +41,7 @@ export function App() {
   const { data, mode, now, status, error, load, mutate, tick, clearError } = useWorkspace()
   const [drawer, setDrawer] = useState(false)
   const [notifications, setNotifications] = useState(false)
+  const [notificationHistory, showNotificationHistory] = useState(false)
   const [setup, setSetup] = useState(false)
   const location = useLocation()
   const navigate = useNavigate()
@@ -47,17 +50,25 @@ export function App() {
   const prefs = data.preferences ?? defaultPreferences()
   const day = localDay(now, prefs.zone)
   const score = data.scores.find((entry) => entry.day === day)?.value
-  const next = data.checks.filter((check) => check.status === 'pending' && instant(check.at) >= now)
-    .sort((a, b) => instant(a.at) - instant(b.at))[0]
+  const next = nextActionableCheck(data.checks, now)
   const onlineNotices = account ? snapshot?.inbox ?? [] : []
   const unread = data.notifications.filter((notice) => !notice.read).length + onlineNotices.filter((notice) => !notice.read_at).length
   useEffect(() => {
     void load()
-    const interval = window.setInterval(tick, 1000)
-    window.addEventListener('focus', tick)
-    return () => { clearInterval(interval); window.removeEventListener('focus', tick) }
+    const resume = () => tick(true)
+    const interval = window.setInterval(() => tick(), 1000)
+    window.addEventListener('focus', resume)
+    document.addEventListener('visibilitychange', resume)
+    return () => {
+      clearInterval(interval)
+      window.removeEventListener('focus', resume)
+      document.removeEventListener('visibilitychange', resume)
+    }
   }, [load, tick])
-  useEffect(() => onNativeNotification(navigate), [navigate])
+  useEffect(() => onNativeNotification((path) => {
+    if (validNotificationPath(path) || path === '/tasks?new=1') navigate(path)
+  }), [navigate])
+  useEffect(() => mode === 'personal' ? onNativeHeartbeat(() => tick(true)) : undefined, [mode, tick])
   useEffect(() => {
     if (!account) return
     const refresh = () => { void refreshOnline(account) }
@@ -110,7 +121,7 @@ export function App() {
         <div className="top-actions">
           {mode === 'demo' && <><span className="demo-tag"><span /> Demo mode</span><Button className="workspace-button" tone="secondary" onClick={() => void start()}>Start my workspace</Button></>}
           <Link className="top-metric" to="/" aria-label={score == null ? 'No daily score' : 'Daily score ' + Math.round(score) + '%'}><Activity size={15} /><span>{score == null ? 'Unrated' : Math.round(score) + '%'}</span></Link>
-          <Link className="top-metric next-metric" to="/check-ins"><MessageSquareCheck size={15} /><span>{next ? formatTime(next.at, prefs) : 'No check-in'}</span></Link>
+          <Link className="top-metric next-metric" to={next ? checkInPath(next.id) : '/check-ins'}><MessageSquareCheck size={15} /><span>{next ? instant(next.at) > now ? formatTime(next.at, prefs) : 'Check in now' : 'No check-in'}</span></Link>
           <div className="top-divider" />
           <div className="notification-anchor">
             <button className="icon-button notification-button" aria-label={unread ? 'Notifications, ' + unread + ' unread' : 'Notifications'} aria-expanded={notifications} onClick={() => setNotifications(!notifications)}><Bell size={19} />{unread > 0 && <i />}</button>
@@ -122,10 +133,11 @@ export function App() {
             }}>Mark all read</button>}</div>
               {!data.notifications.length && !onlineNotices.length && <Empty title="You’re all caught up" icon={<CircleCheck size={20} />} />}
               {onlineNotices.slice(0, 12).map((notice) => <Link key={notice.id} className={'notice-item' + (notice.read_at ? '' : ' unread')} to={notice.kind.startsWith('goal') ? '/goals' : '/friends'} onClick={() => setNotifications(false)}><strong>{notice.sender} · {notice.kind}</strong><small>{formatTime(notice.at, prefs)}</small></Link>)}
-              {[...data.notifications].reverse().slice(0, 15).map((notice) => <Link key={notice.id} to={notice.path} className={'notice-item' + (notice.read ? '' : ' unread')} onClick={() => {
+              {[...data.notifications].reverse().slice(0, 15).map((notice) => <Link key={notice.id} to={validNotificationPath(notice.path) ? notice.path : '/'} className={'notice-item' + (notice.read ? '' : ' unread')} onClick={() => {
                 setNotifications(false)
                 void mutate((draft) => { const item = draft.notifications.find((entry) => entry.id === notice.id); if (item) item.read = true })
               }}><strong>{notice.title}</strong><span>{notice.body}</span><small>{formatTime(notice.at, prefs)}</small></Link>)}
+              <button className="notice-item text-action" onClick={() => { setNotifications(false); showNotificationHistory(true) }}>Notification history</button>
             </div>}
           </div>
           <Link className="profile-link" to="/settings" aria-label="Profile and settings"><span className="avatar">{prefs.name ? prefs.name.slice(0, 1).toUpperCase() : <CircleUserRound size={16} />}</span><span className="profile-name">{prefs.name || 'Profile'}</span><ChevronDown size={13} /></Link>
@@ -151,5 +163,16 @@ export function App() {
       </main>
     </div>
     {setup && status === 'ready' && <Onboarding close={() => setSetup(false)} />}
+    {notificationHistory && <Modal title="Notification history" close={() => showNotificationHistory(false)}>
+      <div className="dialog-body history-list">
+        {!data.notifications.length && <Empty title="No local notifications yet" />}
+        {[...data.notifications].reverse().map((notice) => <div key={notice.id}><Bell size={16} /><span>
+          <Link to={validNotificationPath(notice.path) ? notice.path : '/'} onClick={() => {
+            showNotificationHistory(false)
+            void mutate((draft) => { const item = draft.notifications.find((entry) => entry.id === notice.id); if (item) item.read = true })
+          }}><strong>{notice.title}</strong></Link>
+          <small>{formatDay(localDay(instant(notice.at), prefs.zone))} · {formatTime(notice.at, prefs)} · {notice.body}</small></span></div>)}
+      </div>
+    </Modal>}
   </div>
 }

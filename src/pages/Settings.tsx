@@ -5,8 +5,8 @@ import { Button, ErrorText, Field, Heading, Modal, PanelTitle } from '../compone
 import { defaultPreferences, emptyWorkspace, instant, iso, preferencesSchema, tones, type Preferences } from '../domain/model'
 import { atLocal, localDay, localTime } from '../domain/calendar'
 import { csv, download, exportWorkspace, importWorkspace } from '../services/database'
-import { optionalCoach, setSessionToken } from '../services/ai'
-import { desktop, setTray, startup, systemNotifications } from '../services/native'
+import { diagnosticsKey, emptyDiagnostics, optionalCoach, setSessionToken, useAiDiagnostics } from '../services/ai'
+import { desktop, desktopStatus, quitDesktop, setQuickAdd, setTray, startup, systemNotifications, type DesktopStatus } from '../services/native'
 
 const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 const intensity = ['Relaxed', 'Supportive', 'Standard', 'Strict', 'Highly structured']
@@ -95,25 +95,29 @@ export default function Settings() {
   const [prefs, setPrefs] = useState(() => structuredClone(data.preferences!))
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  const [auto, setAuto] = useState(false)
+  const [auto, setAuto] = useState<boolean | null>(null)
+  const [changingAuto, setChangingAuto] = useState(false)
   const [connection, setConnection] = useState('')
   const [models, setModels] = useState<string[]>([])
-  const [latencies, setLatencies] = useState<number[]>([])
+  const [native, setNative] = useState<DesktopStatus | null>(null)
   const [restoring, setRestoring] = useState<ReturnType<typeof importWorkspace> | null>(null)
   const [clearDemo, setClearDemo] = useState(false)
   const [busy, setBusy] = useState(false)
   const [zoneError, setZoneError] = useState(false)
   const [testBusy, setTestBusy] = useState(false)
   const request = useRef<AbortController | null>(null)
+  const aiDiagnostic = useAiDiagnostics((state) => state.byConfig[diagnosticsKey(prefs.ai)] ?? emptyDiagnostics)
   useEffect(() => {
     void startup.get().then(setAuto).catch(() => undefined)
+    if (desktop) void desktopStatus().then(setNative).catch(() => undefined)
     return () => request.current?.abort()
   }, [])
   const setAi = (change: Partial<Preferences['ai']>) => {
     request.current?.abort()
     setTestBusy(false)
-    if (change.url !== undefined || change.provider !== undefined || change.localOnly !== undefined) {
-      setModels([]); setLatencies([]); setConnection('')
+    if (change.url !== undefined || change.provider !== undefined || change.localOnly !== undefined || change.model !== undefined) {
+      if (change.model === undefined) setModels([])
+      setConnection('')
     }
     setPrefs({ ...prefs, ai: { ...prefs.ai, ...change } })
   }
@@ -130,13 +134,17 @@ export default function Settings() {
           clean.data.notifications = false
           setNotice('Desktop notifications are disabled by the operating system.')
         }
-        await setTray(clean.data.tray)
       }
       if (await mutate((draft) => { draft.preferences = clean.data })) {
         setPrefs(clean.data)
+        if (mode === 'personal' && desktop) {
+          await setTray(clean.data.tray)
+          try { await setQuickAdd(clean.data.quickAdd) }
+          finally { setNative(await desktopStatus()) }
+        }
         setNotice((previous) => previous || 'Settings saved.')
       } else setError(useWorkspace.getState().error)
-    } catch { setError('The desktop settings could not be updated.') }
+    } catch (err) { setError(typeof err === 'string' ? err : 'The desktop settings could not be updated.') }
     finally { setBusy(false) }
   }
 
@@ -149,7 +157,6 @@ export default function Settings() {
       const result = await optionalCoach(prefs).healthCheck(active.signal)
       if (active.signal.aborted) return
       setModels(result.models)
-      setLatencies((values) => [...values, result.latency])
       setConnection(prefs.ai.model && !result.models.includes(prefs.ai.model)
         ? 'Connected. The chosen model is not installed on this server.' : 'Connected. ' + result.models.length + ' installed models.')
     } catch (err) {
@@ -180,11 +187,14 @@ export default function Settings() {
         </div>
         <label className="checkbox-row"><input type="checkbox" checked={prefs.lowMotion} onChange={(event) => setPrefs({ ...prefs, lowMotion: event.target.checked })} /> Reduce motion</label>
         {desktop && mode === 'personal' && <>
-          <label className="checkbox-row"><input type="checkbox" checked={auto} onChange={(event) => {
+          <label className="checkbox-row"><input type="checkbox" disabled={changingAuto || auto === null} checked={auto ?? false} onChange={(event) => {
             const next = event.target.checked
+            setChangingAuto(true)
             void startup.set(next).then(() => setAuto(next)).catch(() => setError('Could not change the start-at-login setting.'))
+              .finally(() => setChangingAuto(false))
           }} /> Start Lock It at login</label>
-          <label className="checkbox-row"><input type="checkbox" checked={prefs.tray} onChange={(event) => setPrefs({ ...prefs, tray: event.target.checked })} /> Keep Lock It running in the tray when closed</label>
+          <label className="checkbox-row"><input type="checkbox" checked={prefs.tray} onChange={(event) => setPrefs({ ...prefs, tray: event.target.checked })} /> Keep Lock It in the tray when minimized or closed</label>
+          <label className="checkbox-row"><input type="checkbox" checked={prefs.quickAdd} onChange={(event) => setPrefs({ ...prefs, quickAdd: event.target.checked })} /> Global quick-add shortcut (Ctrl+Alt+Shift+L)</label>
         </>}
       </section>
       <section className="panel padded-panel form-stack"><PanelTitle title="Accountability" icon={<Bell size={17} />} />
@@ -207,9 +217,45 @@ export default function Settings() {
           <label className="checkbox-row"><input type="checkbox" checked={prefs.ai.localOnly} onChange={(event) => setAi({ localOnly: event.target.checked })} /> Send coaching inputs only to this device</label>
           {!prefs.ai.localOnly && <Field label="Remote access token" hint="Required for remote HTTPS. Stored for this app session."><input type="password" autoComplete="off" onChange={(event) => setSessionToken(event.target.value)} /></Field>}
           <div className="button-row"><Button tone="secondary" disabled={testBusy} onClick={() => void test()}>Test connection</Button>{testBusy && <Button tone="quiet" onClick={() => { request.current?.abort(); setTestBusy(false); setConnection('Connection test cancelled.') }}>Cancel test</Button>}</div>
-          {connection && <p role="status">{connection}{latencies.length > 0 && ' Average: ' + Math.round(latencies.reduce((a, b) => a + b, 0) / latencies.length) + ' ms.'}</p>}
+          {connection && <p role="status">{connection}</p>}
         </>}
+        <dl className="diagnostics-grid" aria-label="AI diagnostics">
+          <div><dt>Provider</dt><dd>{prefs.ai.provider === 'rules' ? 'Built-in rules' : 'Ollama'}</dd></div>
+          <div><dt>Model</dt><dd>{prefs.ai.provider === 'ollama' && prefs.ai.model ? prefs.ai.model : '—'}</dd></div>
+          <div><dt>Connection</dt><dd>{prefs.ai.provider === 'rules' ? 'Runs locally' : ({
+            idle: 'Untested', checking: 'Request in progress', ready: 'Ready', 'model-unavailable': 'Model missing or unset',
+            offline: 'Server offline', timeout: 'Request timed out', 'invalid-response': 'Invalid reply', cancelled: 'Cancelled', unavailable: 'Unavailable',
+          })[aiDiagnostic.status]}</dd></div>
+          <div><dt>Last successful request</dt><dd>{prefs.ai.provider === 'ollama' && aiDiagnostic.lastSuccess ? new Date(aiDiagnostic.lastSuccess).toLocaleString() : '—'}</dd></div>
+          <div><dt>Recent latency</dt><dd>{prefs.ai.provider === 'ollama' && aiDiagnostic.recentLatency.length ? aiDiagnostic.recentLatency.join(', ') + ' ms' : '—'}</dd></div>
+          <div><dt>Rules fallback</dt><dd>{prefs.ai.provider === 'rules' || aiDiagnostic.fallback ? 'Active' : 'Available'}</dd></div>
+        </dl>
+        <label className="checkbox-row"><input type="checkbox" checked={prefs.ai.memory} onChange={(event) => setAi({ memory: event.target.checked })} /> Keep local coaching observations</label>
+        <details className="settings-details"><summary>Review coach memory ({data.coachMemory.length})</summary>
+          <div className="history-list">{data.coachMemory.toReversed().map((item) => <div key={item.id}><span>{item.kind}<small>{item.day}</small></span>
+            <Button tone="quiet" aria-label={'Delete ' + item.kind + ' observation for ' + item.day}
+              onClick={() => void mutate((draft) => { draft.coachMemory = draft.coachMemory.filter((entry) => entry.id !== item.id) })}>Delete</Button></div>)}</div>
+          {!data.coachMemory.length && <p className="muted">No observations saved.</p>}
+        </details>
         <p className="muted">Built-in coaching remains available offline and handles response validation when Ollama is unavailable.</p>
+      </section>
+      <section className="panel padded-panel form-stack"><PanelTitle title="Desktop diagnostics" icon={<HardDrive size={17} />} />
+        <dl className="diagnostics-grid">
+          <div><dt>Workspace storage</dt><dd>{desktop ? 'SQLite' : 'IndexedDB preview'}</dd></div>
+          <div><dt>Version</dt><dd>{native?.version ?? '0.2.0'}</dd></div>
+          <div><dt>Scheduler last saved</dt><dd>{data.schedulerObservedAt ? new Date(data.schedulerObservedAt).toLocaleString() : '—'}</dd></div>
+          {desktop && <><div><dt>Tray behavior</dt><dd>{native?.tray ? 'Keep running in tray' : 'Close to quit'}</dd></div>
+            <div><dt>System notification permission</dt><dd>{native?.notificationPermission ?? 'unavailable'}{native?.notificationError ? ' · ' + native.notificationError : ''}</dd></div>
+            <div><dt>Quick-add shortcut</dt><dd>{native?.quickAddRegistered ? 'Registered' : 'Off or unavailable'}</dd></div></>}
+        </dl>
+        {desktop && <div className="button-row">
+          <Button tone="secondary" onClick={() => void desktopStatus().then(setNative).catch(() => setError('Could not read desktop status.'))}>Refresh desktop status</Button>
+          <Button tone="secondary" onClick={() => {
+            void systemNotifications.notify('Lock It test notification', 'Select this notification to open Check-Ins.', '/check-ins')
+              .then(() => setNotice('Test notification sent.')).catch(() => setError('Windows did not accept the test notification.'))
+          }}>Send test notification</Button>
+          <Button tone="quiet" onClick={() => void quitDesktop()}>Quit Lock It</Button>
+        </div>}
       </section>
       <section className="panel padded-panel form-stack"><PanelTitle title="Data and privacy" icon={<Database size={17} />} />
         <p className="muted"><ShieldCheck size={15} /> Export a backup before restoring another workspace. Backups contain private notes.</p>
@@ -228,8 +274,19 @@ export default function Settings() {
       </section>
       <div className="settings-save"><ErrorText>{error}</ErrorText>{notice && <span role="status">{notice}</span>}<Button type="submit" disabled={busy || zoneError}>{busy ? 'Saving…' : 'Save settings'}</Button></div>
     </form>
-    {restoring && <Modal compact title="Replace this workspace?" close={() => setRestoring(null)}><div className="dialog-body form-stack"><p>Restore will replace the {mode} workspace with the selected backup. Export your current workspace first if you need a copy.</p><div className="button-row end"><Button tone="quiet" onClick={() => setRestoring(null)}>Cancel</Button><Button tone="danger" onClick={() => {
-      void mutate((draft) => Object.assign(draft, restoring), { remote: true }).then((ok) => { if (ok) { if (restoring.preferences) setPrefs(restoring.preferences); setRestoring(null); setNotice('Backup restored.') } })
+    {restoring && <Modal compact title="Replace this workspace?" close={() => setRestoring(null)}><div className="dialog-body form-stack"><p>Restore will replace the {mode} workspace with the selected backup. Export your current workspace first if you need a copy.</p>
+      {(data.goalOutbox.length > 0 || data.sync.some((entry) => !entry.version)) && <p className="callout">This workspace has queued online changes. Sync them before replacing it if you need their delivery.</p>}
+      <Button tone="secondary" onClick={() => download('lock-it-before-restore.json', exportWorkspace(data), 'application/json')}>Export current workspace</Button><div className="button-row end"><Button tone="quiet" onClick={() => setRestoring(null)}>Cancel</Button><Button tone="danger" onClick={() => {
+      void mutate((draft) => Object.assign(draft, restoring), { remote: true }).then(async (ok) => {
+        if (!ok) return
+        if (restoring.preferences) setPrefs(restoring.preferences)
+        setRestoring(null); setNotice('Backup restored.')
+        if (mode === 'personal' && desktop) {
+          await setTray(restoring.preferences?.tray ?? false).catch(() => undefined)
+          await setQuickAdd(restoring.preferences?.quickAdd ?? false).catch(() => undefined)
+          await desktopStatus().then(setNative).catch(() => undefined)
+        }
+      })
     }}>Replace workspace</Button></div></div></Modal>}
     {clearDemo && <Modal compact title="Clear demonstration data?" close={() => setClearDemo(false)}><div className="dialog-body form-stack"><p>Remove the sample tasks, journals, and scores from the demonstration workspace.</p><div className="button-row end"><Button tone="quiet" onClick={() => setClearDemo(false)}>Cancel</Button><Button tone="danger" onClick={() => void mutate((draft) => {
       Object.assign(draft, { ...emptyWorkspace(), preferences: draft.preferences })

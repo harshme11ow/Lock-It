@@ -3,6 +3,7 @@
 mod database;
 
 use reqwest::{redirect::Policy, Url};
+use serde::Serialize;
 use serde_json::Value;
 use std::{
     collections::HashMap,
@@ -14,13 +15,12 @@ use std::{
     },
     time::Duration,
 };
-#[cfg(windows)]
-use tauri::Emitter;
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Manager, State, WindowEvent,
+    AppHandle, Emitter, Manager, State, WindowEvent,
 };
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 #[cfg(not(windows))]
 use tauri_plugin_notification::NotificationExt;
 use tokio::sync::oneshot;
@@ -29,6 +29,19 @@ use tokio::sync::oneshot;
 struct DesktopState {
     tray: AtomicBool,
     requests: Mutex<HashMap<String, oneshot::Sender<()>>>,
+}
+
+const QUICK_ADD: &str = "Control+Alt+Shift+L";
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DesktopStatus {
+    version: String,
+    tray: bool,
+    window_visible: bool,
+    quick_add_registered: bool,
+    notification_permission: &'static str,
+    notification_error: Option<String>,
 }
 
 fn workspace_path(app: &AppHandle, mode: &str) -> Result<PathBuf, String> {
@@ -71,8 +84,77 @@ async fn write_workspace(
 }
 
 #[tauri::command]
-fn set_minimize_to_tray(state: State<'_, DesktopState>, enabled: bool) {
+fn set_minimize_to_tray(app: AppHandle, state: State<'_, DesktopState>, enabled: bool) {
     state.tray.store(enabled, Ordering::Release);
+    if let Some(tray) = app.tray_by_id("lock-it") {
+        let status = if enabled {
+            "Lock It · Reminders continue in tray"
+        } else {
+            "Lock It · Closing exits the app"
+        };
+        let _ = tray.set_tooltip(Some(status));
+    }
+}
+
+#[tauri::command]
+fn set_quick_add(app: AppHandle, enabled: bool) -> Result<(), String> {
+    let shortcuts = app.global_shortcut();
+    match (enabled, shortcuts.is_registered(QUICK_ADD)) {
+        (true, false) => shortcuts.on_shortcut(QUICK_ADD, |app, _, event| {
+            if event.state() == ShortcutState::Pressed {
+                open_route(app, "/tasks?new=1".into());
+            }
+        }),
+        (false, true) => shortcuts.unregister(QUICK_ADD),
+        _ => Ok(()),
+    }
+    .map_err(|_| "The quick-add shortcut could not be registered or changed.".into())
+}
+
+#[cfg(windows)]
+fn notification_permission(app: &AppHandle) -> (&'static str, Option<String>) {
+    use windows::{
+        core::HSTRING,
+        UI::Notifications::{NotificationSetting, ToastNotificationManager},
+    };
+    match ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(
+        app.config().identifier.as_str(),
+    ))
+    .and_then(|notifier| notifier.Setting())
+    {
+        Ok(NotificationSetting::Enabled) => ("enabled", None),
+        Ok(_) => ("disabled", None),
+        Err(err) => (
+            "unavailable",
+            Some(format!("0x{:08X}", err.code().0 as u32)),
+        ),
+    }
+}
+
+#[cfg(not(windows))]
+fn notification_permission(_app: &AppHandle) -> (&'static str, Option<String>) {
+    ("unavailable", None)
+}
+
+#[tauri::command]
+fn desktop_status(app: AppHandle, state: State<'_, DesktopState>) -> DesktopStatus {
+    let (notification_permission, notification_error) = notification_permission(&app);
+    DesktopStatus {
+        version: app.package_info().version.to_string(),
+        tray: state.tray.load(Ordering::Acquire),
+        window_visible: app
+            .get_webview_window("main")
+            .and_then(|window| window.is_visible().ok())
+            .unwrap_or(false),
+        quick_add_registered: app.global_shortcut().is_registered(QUICK_ADD),
+        notification_permission,
+        notification_error,
+    }
+}
+
+#[tauri::command]
+fn quit_lock_it(app: AppHandle) {
+    app.exit(0);
 }
 
 #[tauri::command]
@@ -169,25 +251,56 @@ fn show_main(app: &AppHandle) {
     }
 }
 
+fn open_route(app: &AppHandle, path: String) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        show_main(&handle);
+        let _ = handle.emit_to("main", "lock-it-notification", path);
+    });
+}
+
+fn valid_notification_path(path: &str) -> bool {
+    if matches!(
+        path,
+        "/" | "/tasks" | "/check-ins" | "/focus" | "/friends" | "/goals" | "/analytics"
+    ) {
+        return true;
+    }
+    if let Some(id) = path.strip_prefix("/tasks?edit=") {
+        return id.len() == 36
+            && id
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit() || byte == b'-');
+    }
+    ["/check-ins?id=", "/check-ins?recovery="]
+        .iter()
+        .any(|prefix| {
+            path.strip_prefix(*prefix).is_some_and(|id| {
+                !id.is_empty()
+                    && id.len() <= 600
+                    && id
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"_.~%:!-".contains(&b))
+            })
+        })
+}
+
 #[tauri::command]
 fn notify_desktop(app: AppHandle, title: String, body: String, path: String) -> Result<(), String> {
-    if !matches!(
-        path.as_str(),
-        "/" | "/tasks" | "/check-ins" | "/focus" | "/friends" | "/goals" | "/analytics"
-    ) || title.len() > 300
-        || body.len() > 1000
-    {
+    if !valid_notification_path(&path) || title.len() > 300 || body.len() > 1000 {
         return Err("invalid desktop notification".into());
     }
     #[cfg(windows)]
     {
+        if notification_permission(&app).0 != "enabled" {
+            return Err("Windows notifications are unavailable or turned off.".into());
+        }
         let handle = app.clone();
         tauri_winrt_notification::Toast::new(&app.config().identifier)
             .title(&title)
             .text1(&body)
             .on_activated(move |_| {
-                show_main(&handle);
-                let _ = handle.emit_to("main", "lock-it-notification", path.clone());
+                open_route(&handle, path.clone());
                 Ok(())
             })
             .show()
@@ -203,11 +316,20 @@ fn notify_desktop(app: AppHandle, title: String, body: String, path: String) -> 
 }
 
 fn main() {
+    let context = tauri::generate_context!();
+    #[cfg(windows)]
+    {
+        use windows::{core::HSTRING, Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID};
+        let app_id = HSTRING::from(context.config().identifier.as_str());
+        // The same identifier is registered by the per-user NSIS installer.
+        let _ = unsafe { SetCurrentProcessExplicitAppUserModelID(&app_id) };
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             show_main(app)
         }))
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
@@ -219,7 +341,7 @@ fn main() {
             let menu = Menu::with_items(app, &[&open, &exit])?;
             let mut tray = TrayIconBuilder::with_id("lock-it")
                 .menu(&menu)
-                .tooltip("Lock It")
+                .tooltip("Lock It · Closing exits the app")
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id().as_ref() {
                     "open" => show_main(app),
@@ -242,24 +364,54 @@ fn main() {
                 tray = tray.icon(icon.clone());
             }
             tray.build(app)?;
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let mut interval = tokio::time::interval(Duration::from_secs(15));
+                interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                loop {
+                    interval.tick().await;
+                    let _ = handle.emit_to("main", "lock-it-heartbeat", ());
+                }
+            });
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                if window.state::<DesktopState>().tray.load(Ordering::Acquire) {
+            if !window.state::<DesktopState>().tray.load(Ordering::Acquire) {
+                return;
+            }
+            match event {
+                WindowEvent::CloseRequested { api, .. } => {
                     api.prevent_close();
                     let _ = window.hide();
                 }
+                WindowEvent::Resized(_) | WindowEvent::Focused(false) => {
+                    let window = window.clone();
+                    tauri::async_runtime::spawn(async move {
+                        tokio::time::sleep(Duration::from_millis(150)).await;
+                        let target = window.clone();
+                        let _ = window.run_on_main_thread(move || {
+                            if target.state::<DesktopState>().tray.load(Ordering::Acquire)
+                                && target.is_minimized().unwrap_or(false)
+                            {
+                                let _ = target.hide();
+                            }
+                        });
+                    });
+                }
+                _ => (),
             }
         })
         .invoke_handler(tauri::generate_handler![
             read_workspace,
             write_workspace,
             set_minimize_to_tray,
+            set_quick_add,
+            desktop_status,
+            quit_lock_it,
             ollama_request,
             cancel_ollama,
             notify_desktop
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("Lock It failed to initialize");
 }

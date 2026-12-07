@@ -1,5 +1,6 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { emptyWorkspace, workspaceSchema, type Workspace } from '../domain/model'
+import { validNotificationPath } from '../domain/notifications'
 
 export type WorkspaceMode = 'personal' | 'demo'
 export interface StoredWorkspace { revision: number; data: Workspace }
@@ -82,17 +83,26 @@ export function download(name: string, content: string, type: string) {
 }
 
 export function exportWorkspace(data: Workspace) {
-  return JSON.stringify({ format: 'lock-it-workspace', data: { ...data, sync: [], conflicts: [], syncAccount: null, goalOutbox: [] } }, null, 2)
+  return JSON.stringify({ format: 'lock-it-workspace', data: {
+    ...data, sync: [], conflicts: [], syncAccount: null, goalOutbox: [], schedulerObservedAt: null,
+  } }, null, 2)
 }
 
 export function importWorkspace(text: string) {
-  const file = JSON.parse(text) as { format?: unknown; data?: unknown }
-  if (file.format !== 'lock-it-workspace') throw new Error('Choose a Lock It JSON backup.')
+  const file = JSON.parse(text) as { format?: unknown; data?: unknown } | null
+  if (file?.format !== 'lock-it-workspace') throw new Error('Choose a Lock It JSON backup.')
   const data = workspaceSchema.parse(file.data)
-  for (const items of [data.tasks, data.checks, data.taskEvents, data.responses, data.scoreEvents, data.wellness, data.sessions]) {
-    if (new Set(items.map((item) => item.id)).size !== items.length) throw new Error('This backup contains duplicate records.')
+  const groups = [
+    ...[data.tasks, data.checks, data.taskEvents, data.templates, data.responses, data.recovery, data.scoreEvents,
+      data.scoreCorrections, data.wellness, data.sessions, data.notifications, data.coachMemory].map((items) => items.map(({ id }) => id)),
+    ...[data.plans, data.scores, data.debriefs].map((items) => items.map(({ day }) => day)),
+  ]
+  if (groups.some((items) => new Set(items).size !== items.length)
+    || data.plans.some((plan) => new Set(plan.commitments.map((item) => item.taskId)).size !== plan.commitments.length)) {
+    throw new Error('This backup contains duplicate records.')
   }
-  return { ...data, syncAccount: null, sync: [], conflicts: [], goalOutbox: [] }
+  return { ...data, syncAccount: null, sync: [], conflicts: [], goalOutbox: [], schedulerObservedAt: null,
+    notifications: data.notifications.map((notice) => validNotificationPath(notice.path) ? notice : { ...notice, path: '/' }) }
 }
 
 export function csv(rows: (string | number | null)[][]) {

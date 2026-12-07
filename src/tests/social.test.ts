@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs'
 import { PGlite } from '@electric-sql/pglite'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { blankTask } from '../domain/model'
+import { blankTask, defaultPreferences, emptyWorkspace } from '../domain/model'
+import { projectDailyPlan, stageDailyPlan, flushDailyPlan, type PlanReceipt } from '../domain/dailySync'
+import { planDay, saveTask } from '../domain/tasks'
 
 const alice = '8ca76858-a28b-4c08-a0be-8090a6d3e8e4'
 const bob = 'a195f536-cb33-47ec-8114-e52558dc3281'
@@ -22,6 +24,7 @@ beforeAll(async () => {
   db = await PGlite.create()
   await db.exec(readFileSync('supabase/tests/bootstrap.sql', 'utf8'))
   await db.exec(readFileSync('supabase/migrations/202612060001_lock_it.sql', 'utf8'))
+  await db.exec(readFileSync('supabase/migrations/202612070001_daily_plan_foundation.sql', 'utf8'))
   await db.query('insert into auth.users values ($1),($2),($3)', [alice, bob, carol])
   await db.exec('set role authenticated')
   for (const [id, username] of [[alice, 'alice'], [bob, 'bob'], [carol, 'carol']]) {
@@ -124,5 +127,34 @@ describe('authenticated PostgreSQL workflows', () => {
     expect((await db.query("select * from public.lock_find('alice')")).rows).toHaveLength(0)
     expect((await latest()).goals).toHaveLength(0)
     await expect(db.query("select public.lock_friend($1,'request')", [alice])).rejects.toThrow(/unavailable/)
+  })
+
+  it('accepts a private daily plan once, retains conflict state and refuses changed locked commitments', async () => {
+    const data = { ...emptyWorkspace(), preferences: { ...defaultPreferences(), name: 'fixture', zone: 'UTC' } }
+    const day = '2026-12-07'
+    const now = Date.parse(day + 'T10:00:00Z')
+    saveTask(data, { ...blankTask(day, true), title: 'Private fixture title', description: 'Private detail', due: '18:00' }, now)
+    planDay(data, day, now, 'committed', 'Private reason')
+    const manifest = projectDailyPlan(data.plans[0])
+    expect(JSON.stringify(manifest)).not.toContain('Private')
+    const event = stageDailyPlan(data.plans[0], 0)
+    await setUser(alice)
+    const push = async (entry: typeof event) => (await db.query<{ result: PlanReceipt }>(
+      'select public.lock_push_daily_plan($1,$2,$3) as result', [entry.id, entry.base, entry.manifest])).rows[0].result
+    const acknowledgements: number[] = []
+    const ack = async (_id: string, version: number) => { acknowledgements.push(version) }
+    await flushDailyPlan(event, push, ack)
+    await flushDailyPlan(JSON.parse(JSON.stringify(event)) as typeof event, push, ack)
+    expect(acknowledgements).toEqual([1, 1])
+    expect(await flushDailyPlan({ ...event, id: crypto.randomUUID() }, push, ack)).toMatchObject({ state: 'conflict', revision: 1 })
+    const changed = { ...manifest, commitments: [] }
+    expect(await push({ ...event, id: crypto.randomUUID(), base: 1, manifest: changed })).toMatchObject({ state: 'locked', revision: 1 })
+    await expect(push({ ...event, manifest: changed })).rejects.toThrow(/different daily plan/)
+    expect(acknowledgements).toEqual([1, 1])
+    await setUser(bob)
+    expect((await db.query('select * from public.lock_daily_plans where owner=$1', [alice])).rows).toEqual([])
+    await expect(db.query('select * from public.lock_daily_plan_receipts')).rejects.toThrow(/permission denied/)
+    const rawWithNotes = { ...manifest, wellness: ['private fixture'] }
+    await expect(db.query('select public.lock_push_daily_plan($1,0,$2)', [crypto.randomUUID(), rawWithNotes])).rejects.toThrow(/Invalid daily plan manifest/)
   })
 })

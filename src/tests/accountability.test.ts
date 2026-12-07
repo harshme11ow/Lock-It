@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { addDays, atLocal, localDay, localTime } from '../domain/calendar'
-import { confirmRecovery, saveResponse } from '../domain/checkins'
+import { confirmRecovery, openCheck, saveResponse } from '../domain/checkins'
 import { blankTask, defaultPreferences, emptyWorkspace, iso, type Answers } from '../domain/model'
 import { liveChecks, makeCheck, scheduler, snoozeCheck } from '../domain/scheduling'
+import { nativeBatch, queueNotifications, validNotificationPath } from '../domain/notifications'
 import { excuseHistoricalCommitment, recordScores, scoreEngine } from '../domain/scoring'
 import { expandRecurring, planDay, saveTask, taskDisplayStatus, updateTask } from '../domain/tasks'
 import { evaluateRules } from '../services/ai'
@@ -13,8 +14,9 @@ const clock = (time: string, date = day) => atLocal(date, time, zone)
 function workspace() {
   return { ...emptyWorkspace(), preferences: { ...defaultPreferences(), name: 'Test', zone } }
 }
-function locked(count: number, done: number) {
+function locked(count: number, done: number, fixed?: string[]) {
   const data = workspace()
+  if (fixed) data.preferences.schedule = { ...data.preferences.schedule, mode: 'fixed', times: fixed }
   for (let index = 0; index < count; index += 1) {
     saveTask(data, { ...blankTask(day, true), title: 'Task ' + index, due: '12:00' }, clock('08:30'))
   }
@@ -130,6 +132,14 @@ describe('task and review workflow', () => {
     expect(data.checks.at(-1)?.required).toBe(false)
     expect(scoreEngine.calculate(data, day, clock('13:15')).value).toBe(80)
   })
+  it('reopens an unfinished manual check-in without notifying the user about an action they just started', () => {
+    const data = locked(1, 1)
+    const now = clock('09:45')
+    const first = openCheck(data, now, data.tasks[0].id)
+    expect(openCheck(data, now + 10, data.tasks[0].id)).toBe(first)
+    liveChecks(data, now, { lastAt: now - 1000 })
+    expect(data.checks.find((item) => item.id === first)).toMatchObject({ eligible: false, servedAt: null })
+  })
 })
 
 describe('calendar scheduling', () => {
@@ -153,9 +163,7 @@ describe('calendar scheduling', () => {
     expect(scheduler.occurrences(day, prefs, [], true)).toHaveLength(0)
   })
   it('recovers resumed windows and retains snooze without penalizing an unserved interval', () => {
-    const data = locked(2, 2)
-    const prefs = data.preferences
-    prefs.schedule = { ...prefs.schedule, mode: 'fixed', times: ['10:00', '11:00', '12:00'] }
+    const data = locked(2, 2, ['10:00', '11:00', '12:00'])
     liveChecks(data, clock('11:10'))
     expect(data.checks.map((check) => check.eligible)).toEqual([true, false])
     snoozeCheck(data.checks[0], clock('11:10'))
@@ -164,5 +172,49 @@ describe('calendar scheduling', () => {
     expect(data.checks).toHaveLength(2)
     expect(scoreEngine.calculate(data, day, clock('11:49')).value).toBe(100)
     expect(scoreEngine.calculate(data, day, clock('11:50')).value).toBe(98)
+  })
+  it('reopens persisted occurrences after a sleep gap, caps reminders and keeps the score intact', () => {
+    const data = locked(2, 2, ['10:00', '11:00', '12:00'])
+    liveChecks(data, clock('09:59'), { lastAt: clock('09:58') })
+    const first = data.checks.find((entry) => entry.at === iso(clock('10:00')))!
+    liveChecks(data, clock('10:00'), { lastAt: clock('09:59') })
+    expect(first.eligible).toBe(true)
+    const restored = JSON.parse(JSON.stringify(data)) as typeof data
+    const resume = clock('12:05')
+    liveChecks(restored, resume, { lastAt: clock('10:01'), reopening: true })
+    recordScores(restored, resume)
+    queueNotifications(restored, resume)
+    queueNotifications(restored, resume)
+    expect(restored.checks.find((entry) => entry.id === first.id)?.recoveredAt).toBe(iso(resume))
+    expect(restored.notifications.filter((entry) => entry.id.startsWith('reopened:'))).toHaveLength(1)
+    expect(nativeBatch(restored.notifications, resume).length).toBeLessThanOrEqual(2)
+    expect(restored.scores[0]).toMatchObject({ value: 100, penalty: 0 })
+  })
+  it('preserves a deduction earned before downtime and never reapplies it after midnight', () => {
+    const data = locked(2, 2, ['10:00'])
+    liveChecks(data, clock('10:00'), { lastAt: clock('09:59') })
+    const lapse = clock('10:31')
+    liveChecks(data, lapse, { lastAt: clock('10:30') })
+    recordScores(data, lapse)
+    const midnight = clock('00:03', addDays(day, 1))
+    liveChecks(data, midnight, { lastAt: lapse, reopening: true })
+    recordScores(data, midnight)
+    recordScores(data, midnight + 100)
+    expect(data.scores[0]).toMatchObject({ value: 98, penalty: 2, finalAt: iso(clock('00:00', addDays(day, 1))) })
+    expect(data.scoreEvents.filter((event) => event.before === 100 && event.after === 98)).toHaveLength(1)
+  })
+  it('keeps a committed day on its original timezone and ignores later reminder edits', () => {
+    const data = locked(1, 1, ['10:00'])
+    const at = clock('09:58')
+    liveChecks(data, at, { lastAt: clock('09:57') })
+    const id = data.checks.find((entry) => entry.at === iso(clock('10:00')))!.id
+    data.preferences.zone = 'America/Los_Angeles'
+    data.preferences.schedule.times = ['16:00']
+    liveChecks(data, clock('10:00'), { lastAt: clock('09:59') })
+    const checks = data.checks.filter((entry) => entry.day === day && entry.required)
+    expect(checks).toHaveLength(1)
+    expect(checks[0]).toMatchObject({ id, at: iso(clock('10:00')), eligible: true })
+    expect(validNotificationPath('/check-ins?id=' + encodeURIComponent(id))).toBe(true)
+    expect(validNotificationPath('/check-ins?id=a&unsafe=true')).toBe(false)
   })
 })

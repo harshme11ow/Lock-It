@@ -2,9 +2,12 @@ import 'fake-indexeddb/auto'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { defaultPreferences, emptyWorkspace, iso, type Answers } from '../domain/model'
+import { blankTask, defaultPreferences, emptyWorkspace, iso, tones, type Answers } from '../domain/model'
 import { csv, exportWorkspace, importWorkspace, indexedRepository, RevisionConflict } from '../services/database'
-import { evaluateRules, ollamaProvider, withFallback } from '../services/ai'
+import { diagnosticsKey, evaluateRules, ollamaProvider, useAiDiagnostics, withFallback } from '../services/ai'
+import { coachContext, rememberObservation } from '../domain/coachContext'
+import { saveTask } from '../domain/tasks'
+import { makeCheck } from '../domain/scheduling'
 import { elapsedFocus, startFocus, toggleFocus, finishFocus } from '../domain/focus'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -41,6 +44,17 @@ describe('persistence', () => {
     database.exec('rollback')
     expect(database.prepare('select count(*) as count from workspace_record').get()).toMatchObject({ count: 0 })
     database.close()
+  })
+  it('preserves v0.1 records and resets delivery state on JSON restore', () => {
+    const database = new DatabaseSync(':memory:')
+    database.exec(readFileSync('src-tauri/migrations/001_workspace.sql', 'utf8'))
+    database.exec("insert into workspace(mode,revision,version) values('personal',3,1)")
+    database.exec(readFileSync('src-tauri/migrations/002_scheduler_coach.sql', 'utf8'))
+    expect(database.prepare('select revision,scheduler_observed_at,coach_observations from workspace').get())
+      .toMatchObject({ revision: 3, scheduler_observed_at: null, coach_observations: '[]' })
+    database.close()
+    const data = { ...emptyWorkspace(), preferences: prefs, schedulerObservedAt: iso(120_000) }
+    expect(importWorkspace(exportWorkspace(data)).schedulerObservedAt).toBeNull()
   })
 })
 
@@ -81,6 +95,49 @@ describe('coaching providers', () => {
     vi.stubGlobal('fetch', mock)
     await expect(ollamaProvider({ ...prefs.ai, url: 'https://remote.example', localOnly: false }).healthCheck()).rejects.toThrow(/token/)
     expect(mock).not.toHaveBeenCalled()
+  })
+  it('classifies missing, successful, malformed, cancelled and offline provider requests without storing user text', async () => {
+    const settings = { ...prefs.ai, model: 'qa-diagnostics' }
+    const provider = ollamaProvider(settings)
+    const read = () => useAiDiagnostics.getState().byConfig[diagnosticsKey(settings)]
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{"models":[]}')))
+    await provider.healthCheck()
+    expect(read()).toMatchObject({ status: 'model-unavailable', fallback: true })
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{"models":[{"name":"qa-diagnostics"}]}')))
+    await provider.healthCheck()
+    expect(read()).toMatchObject({ status: 'ready', fallback: false, lastSuccess: expect.any(Number) })
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{"message":{"content":"not valid"}}')))
+    await expect(provider.evaluateResponse(answers, prefs)).rejects.toThrow()
+    expect(read()).toMatchObject({ status: 'invalid-response', fallback: true })
+    const cancel = new AbortController()
+    cancel.abort()
+    await expect(provider.healthCheck(cancel.signal)).rejects.toThrow()
+    expect(read().status).toBe('cancelled')
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('network unavailable')))
+    await expect(provider.evaluateResponse(answers, prefs)).rejects.toThrow()
+    expect(read()).toMatchObject({ status: 'offline', fallback: true })
+    expect(JSON.stringify(read())).not.toContain(answers.detail)
+  })
+  it('builds only bounded task context and lets the user disable observations across all tones', () => {
+    const data = { ...emptyWorkspace(), preferences: { ...prefs, ai: { ...prefs.ai, memory: true } } }
+    const day = '2026-12-07'
+    const now = Date.parse(day + 'T10:00:00Z')
+    const task = saveTask(data, { ...blankTask(day, true), title: 'Review equations', criteria: 'Check units',
+      description: 'Private long-form task detail', due: '12:00' }, now)
+    const check = makeCheck('coach-context', now, day, { taskId: task.id })
+    rememberObservation(data, check.id, 'Check-in clarification', day, now)
+    rememberObservation(data, check.id, 'Check-in clarification', day, now)
+    expect(data.coachMemory).toHaveLength(1)
+    for (const tone of tones) {
+      data.preferences.tone = tone
+      const context = coachContext(data, check)
+      expect(context).toMatchObject({ commitment: { title: 'Review equations', criteria: 'Check units' }, preferences: { tone },
+        observations: [{ kind: 'Check-in clarification', day }] })
+      expect(JSON.stringify(context)).not.toContain('Private long-form')
+      expect(evaluateRules(answers, { ...prefs, tone }).assessment).toBe('sufficient')
+    }
+    data.preferences.ai.memory = false
+    expect(coachContext(data, check).observations).toEqual([])
   })
 })
 

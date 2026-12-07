@@ -18,11 +18,14 @@ export function planDay(workspace: Workspace, day: string, now: number, kind: Pl
     && !['Excused', 'Cancelled', 'Rescheduled'].includes(task.status))
   const commitments = kind === 'rest' ? [] : tasks.map((task) => ({
     taskId: task.id, title: task.title, dueAt: iso(task.due ? atLocal(day, task.due, prefs.zone) : close - 1),
+    checkTimes: [...new Set([task.checkpoint, task.deadlineCheck ? task.due : null])]
+      .filter((time): time is string => time !== null).map((time) => iso(atLocal(day, time, prefs.zone))),
   }))
   if (previous) { previous.kind = 'rest'; previous.reason = reason.trim() }
   else workspace.plans.push({
       day, zone: prefs.zone, committedAt: iso(now), closedAt: iso(close), kind, reason: reason.trim(),
       commitments, penalty: prefs.penalty, penaltyCap: prefs.penaltyCap, grace: prefs.schedule.grace,
+      schedule: structuredClone(prefs.schedule),
     })
   if (kind === 'rest') {
     for (const check of workspace.checks.filter((entry) => entry.day === day && entry.status === 'pending')) {

@@ -29,12 +29,12 @@ export const scheduleSchema = z.object({
 
 export const preferencesSchema = z.object({
   name: shortText, zone: timezone, schedule: scheduleSchema,
-  planning: clockTime, notifications: z.boolean(), tray: z.boolean(),
+  planning: clockTime, notifications: z.boolean(), tray: z.boolean(), quickAdd: z.boolean().default(false),
   tone: z.enum(tones), intensity: z.number().int().min(1).max(5),
   penalty: z.number().int().min(0).max(100), penaltyCap: z.number().int().min(0).max(100),
   defaultScored: z.boolean(), timeFormat: z.enum(['system', '12h', '24h']),
   dateFormat: z.enum(['long', 'short']).default('long'), lowMotion: z.boolean().default(false),
-  ai: z.object({ provider: z.enum(['rules', 'ollama']), url: z.url(), model: z.string().trim().max(150), localOnly: z.boolean() }),
+  ai: z.object({ provider: z.enum(['rules', 'ollama']), url: z.url(), model: z.string().trim().max(150), localOnly: z.boolean(), memory: z.boolean().default(false) }),
 })
 
 export const taskInputSchema = z.object({
@@ -51,11 +51,14 @@ export const taskSchema = z.object({
   ...taskInputSchema.shape, id, status: z.enum(taskStates), completedAt: timestamp.nullable(),
   completionNotes: notes, deletedAt: timestamp.nullable(), order: z.number(), seriesId: id.nullable(),
 })
-const commitmentSchema = z.object({ taskId: id, title: shortText, dueAt: timestamp })
+const commitmentSchema = z.object({ taskId: id, title: shortText, dueAt: timestamp,
+  checkTimes: z.array(timestamp).max(2).optional(),
+})
 const planSchema = z.object({
   day: dayKey, zone: timezone, closedAt: timestamp, committedAt: timestamp,
   kind: z.enum(['committed', 'rest']), reason: notes, commitments: z.array(commitmentSchema),
   penalty: z.number(), penaltyCap: z.number(), grace: z.number().int().default(30),
+  schedule: scheduleSchema.optional(),
 })
 const taskEventSchema = z.object({
   id, taskId: id, at: timestamp, kind: z.enum(['created', 'updated', 'completed', 'rescheduled', 'excused', 'cancelled', 'deleted', 'reopened']),
@@ -67,6 +70,7 @@ const checkSchema = z.object({
   at: timestamp, originalAt: timestamp, required: z.boolean(), eligible: z.boolean(), grace: z.number().int().default(30),
   status: z.enum(['pending', 'clarify', 'submitted', 'dismissed']), answeredAt: timestamp.nullable(),
   firstResponseAt: timestamp.nullable(), clarificationAt: timestamp.nullable().default(null),
+  recoveredAt: timestamp.nullable().default(null), servedAt: timestamp.nullable().default(null),
   answers: answersSchema.nullable(), followUp: notes, overrideReason: notes,
 })
 const responseSchema = z.object({ id, checkId: z.string().min(1), at: timestamp, answers: answersSchema, review: notes })
@@ -103,6 +107,10 @@ const debriefSchema = z.object({ day: dayKey, wins: notes, improve: notes, tomor
 const syncEventSchema = z.object({ id, recordId: id, base: z.number().int().min(0), version: z.number().int().min(0), at: timestamp, record: taskSchema, account: id })
 const syncConflictSchema = z.object({ recordId: id, version: z.number().int().min(1), remote: taskSchema, account: id })
 const goalOutboxSchema = z.object({ id, goalId: id, account: id, reported: timestamp, error: notes })
+export const memoryKinds = ['Deadline follow-through', 'Recovery follow-through', 'Check-in clarification'] as const
+const coachObservationSchema = z.object({
+  id: z.string().min(1).max(250), kind: z.enum(memoryKinds), day: dayKey, at: timestamp,
+})
 
 export const workspaceSchema = z.object({
   version: z.literal(1), preferences: preferencesSchema.nullable(),
@@ -112,6 +120,8 @@ export const workspaceSchema = z.object({
   wellness: z.array(wellnessSchema), notifications: z.array(notificationSchema), debriefs: z.array(debriefSchema),
   sync: z.array(syncEventSchema), conflicts: z.array(syncConflictSchema), syncAccount: id.nullable(),
   goalOutbox: z.array(goalOutboxSchema).default([]),
+  schedulerObservedAt: timestamp.nullable().default(null),
+  coachMemory: z.array(coachObservationSchema).max(100).default([]),
 })
 export type Workspace = z.infer<typeof workspaceSchema>
 export type Preferences = z.infer<typeof preferencesSchema>
@@ -126,6 +136,7 @@ export type FocusSession = z.infer<typeof sessionSchema>
 export type WellnessEntry = z.infer<typeof wellnessSchema>
 export type Recovery = z.infer<typeof recoverySchema>
 export type SyncEvent = z.infer<typeof syncEventSchema>
+export type CoachObservation = z.infer<typeof coachObservationSchema>
 
 export const newId = () => crypto.randomUUID()
 export const iso = (ms: number) => new Date(ms).toISOString()
@@ -134,15 +145,15 @@ export const defaultPreferences = (): Preferences => ({
   name: '', zone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
   schedule: { mode: 'interval', interval: 120, times: [], wake: '08:00', sleep: '22:00',
     weekdays: [0, 1, 2, 3, 4, 5, 6], overrides: {}, pauseUntil: null, grace: 30 },
-  planning: '08:30', notifications: false, tray: false, tone: 'Professional', intensity: 3,
+  planning: '08:30', notifications: false, tray: false, quickAdd: false, tone: 'Professional', intensity: 3,
   penalty: 2, penaltyCap: 10, defaultScored: true, timeFormat: 'system', dateFormat: 'long', lowMotion: false,
-  ai: { provider: 'rules', url: 'http://127.0.0.1:11434', model: '', localOnly: true },
+  ai: { provider: 'rules', url: 'http://127.0.0.1:11434', model: '', localOnly: true, memory: false },
 })
 export const emptyWorkspace = (): Workspace => ({
   version: 1, preferences: null, tasks: [], taskEvents: [], templates: [], plans: [], checks: [],
   responses: [], recovery: [], scores: [], scoreEvents: [], scoreCorrections: [], sessions: [], wellness: [],
   notifications: [], debriefs: [], sync: [], conflicts: [], syncAccount: null,
-  goalOutbox: [],
+  goalOutbox: [], schedulerObservedAt: null, coachMemory: [],
 })
 export const blankTask = (day: string, scored: boolean): TaskInput => ({
   day, scored, title: '', description: '', criteria: '', category: categories[0], priority: 'Normal',

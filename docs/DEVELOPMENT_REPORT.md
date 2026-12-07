@@ -1,5 +1,7 @@
 # Lock It desktop development report
 
+Historical v0.1 snapshot. The Windows build blocker below was resolved in the later Developer PowerShell build. See the [current v0.2 report](V0.2_REPORT.md).
+
 ## Release status
 
 Lock It has a working personal workspace in the browser preview. The repository includes a Windows-first Tauri application and an optional Supabase backend. A Windows installer and live integrations still need acceptance testing.

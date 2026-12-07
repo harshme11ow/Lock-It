@@ -301,6 +301,13 @@ svg { flex: none; }
 .social-score { color: #c2d3ff; font-size: .85rem; font-weight: 680; margin-bottom: 8px; }
 .invite-code { font-size: .73rem; overflow-wrap: anywhere; color: #c2d3ff; }
 .friend-activity { margin-top: 16px; }
+.upcoming-commitment { padding: 0 15px; margin: 4px 0 1px; }
+.check-steps { display: flex; gap: 6px; padding: 0; margin: 0; list-style: none; }
+.check-steps li { flex: 1; padding: 6px 9px; font-size: .76rem; color: var(--muted); border-bottom: 2px solid var(--border); }
+.check-steps li[aria-current] { color: var(--blue); font-weight: 700; border-color: var(--blue); }
+.diagnostics-grid { display: grid; gap: 8px 16px; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); }
+.diagnostics-grid dt { color: var(--muted); font-size: .72rem; }
+.diagnostics-grid dd { color: var(--text); font-size: .8rem; overflow-wrap: anywhere; }
 
 @media (min-width: 1350px) {
   .app-shell { grid-template-columns: 230px minmax(0, 1fr); }

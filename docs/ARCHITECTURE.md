@@ -15,3 +15,11 @@ Lock It is a Tauri 2 desktop app with a React and Vite frontend. React Router co
 The calendar, score and scheduling modules consume data and timestamps. Focus uses persisted start and resume timestamps. Browser preview and desktop use the same core and schema. A future client can use the same data contracts and scoring fixtures. The preview stores data in IndexedDB and supports accountless use. Personal and demo workspaces have separate persisted partitions. The demonstration clock is fixed at 1:20 PM.
 
 The optional online client authenticates with Supabase and holds the session in memory. It subscribes to inbox and task changes and also polls for permitted social summaries. The durable task outbox uses mutation IDs and known remote versions. Conflicting edits surface in Friends with options to keep either version or keep both. Goal reports have a separate outbox and record server receipt time independently from the user-reported time.
+
+## v0.2 desktop lifecycle
+
+The desktop process uses Tauri's single-instance guard and starts a native 15-second heartbeat. The webview also reconciles on its own timer, focus, and visibility changes. The scheduler records an observation in SQLite at least once per minute while it can run, and when a check is first served or its score changes. This marker and persisted occurrence IDs identify downtime without relying on an internet connection. The desktop webview holds a scoped Web Lock to reduce background throttling. Closing to the tray keeps the process alive. A closed process or a sleeping computer reconciles when activity resumes.
+
+Notifications use bounded internal routes and are dispatched after the SQLite revision is saved. Windows uses the installer-registered AppUserModelID for native toasts. Large resume batches remain in the app, with at most two native notices per reconciliation. Global quick-add is registered through a native command after the user enables it.
+
+The additive SQLite migration stores the heartbeat and opt-in coaching observations alongside existing records. The [canonical sync design](SYNCHRONIZATION.md) covers the new private plan manifest and the staged path to multi-device accountability.

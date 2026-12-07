@@ -8,6 +8,8 @@ import { addDays, atLocal, formatDay, formatTime, localDay, localTime } from '..
 import { instant, type Preferences } from '../domain/model'
 import { taskDisplayStatus, planDay, updateTask } from '../domain/tasks'
 import { deferCheck, openCheck } from '../domain/checkins'
+import { checkInPath } from '../domain/notifications'
+import { nextActionableCheck } from '../domain/scheduling'
 import { TaskEditor } from './Tasks'
 import { useOnline } from '../services/social'
 
@@ -55,8 +57,12 @@ export default function Overview() {
   const score = data.scores.find((entry) => entry.day === day)
   const dailyPlan = data.plans.find((entry) => entry.day === day)
   const checks = data.checks.filter((entry) => entry.day === day && entry.status !== 'dismissed')
-  const next = checks.filter((entry) => entry.status !== 'submitted').sort((a, b) => instant(a.at) - instant(b.at))[0]
+  const next = nextActionableCheck(data.checks, now)
   const nextTask = data.tasks.find((entry) => entry.id === next?.taskId)
+  const upcomingCommitment = tasks.filter((entry) => entry.scored && entry.due &&
+    ['Planned', 'In progress'].includes(entry.status)).map((entry) => ({
+      entry, due: dailyPlan?.commitments.find((item) => item.taskId === entry.id)?.dueAt ?? new Date(atLocal(day, entry.due!, prefs.zone)).toISOString(),
+    })).filter(({ due }) => instant(due) >= now).sort((a, b) => instant(a.due) - instant(b.due))[0]
   const overdue = tasks.filter((item) => taskDisplayStatus(item, data, now) === 'Overdue')
   const history = data.scoreEvents.filter((entry) => entry.day === day).sort((a, b) => instant(a.at) - instant(b.at))
   const activity = [
@@ -77,7 +83,7 @@ export default function Overview() {
   }
   const focus = Math.floor(data.sessions.filter((entry) => entry.endedAt && localDay(instant(entry.startedAt), prefs.zone) === day)
     .reduce((sum, entry) => sum + entry.elapsed, 0) / 60_000)
-  const relevantChecks = checks.filter((entry) => entry.status === 'submitted' || (entry.eligible && instant(entry.at) <= now))
+  const relevantChecks = checks.filter((entry) => entry.status === 'submitted' || (entry.eligible && !entry.recoveredAt && instant(entry.at) <= now))
   const completed = tasks.filter((entry) => entry.status === 'Completed').length
   const checkRate = relevantChecks.length ? Math.round(relevantChecks.filter((entry) => entry.status === 'submitted').length * 100 / relevantChecks.length) + '%' : '—'
   const value = score?.value ?? null
@@ -85,15 +91,16 @@ export default function Overview() {
   const points = history.filter((entry) => entry.after !== null).map((entry) => ({ at: instant(entry.at), value: entry.after }))
   if (value !== null) points.push({ at: now, value })
   const timer = next ? Math.max(0, Math.ceil((instant(next.at) - now) / 60_000)) : null
-  const timerText = timer === null ? '—' : timer === 0 ? 'Ready now' : [timer >= 60 ? Math.floor(timer / 60) + 'h' : '', timer % 60 ? timer % 60 + 'm' : ''].filter(Boolean).join(' ')
+  const timerText = timer === null ? '—' : next?.recoveredAt ? 'Ready to review' : timer === 0 ? 'Ready now' : timer < 2 ? '< 2m'
+    : [timer >= 60 ? Math.floor(timer / 60) + 'h' : '', timer % 60 ? timer % 60 + 'm' : ''].filter(Boolean).join(' ')
   const yesterday = data.tasks.filter((entry) => entry.day === addDays(day, -1) && !entry.deletedAt
     && ['Planned', 'In progress'].includes(entry.status))
 
   async function checkNow(taskId: string | null = nextTask?.id ?? null) {
-    if (next && taskId === (nextTask?.id ?? null)) navigate('/check-ins?id=' + encodeURIComponent(next.id))
+    if (next && taskId === (nextTask?.id ?? null)) navigate(checkInPath(next.id))
     else {
       let id = ''
-      if (await mutate((draft, when) => { id = openCheck(draft, when, taskId) })) navigate('/check-ins?id=' + encodeURIComponent(id))
+      if (await mutate((draft, when) => { id = openCheck(draft, when, taskId) })) navigate(checkInPath(id))
     }
   }
 
@@ -127,7 +134,7 @@ export default function Overview() {
           <p>{next ? 'Reflect on your progress and choose your next step.' : 'Start a progress check-in whenever you need one.'}</p>
         </div>
         <div className="card-footer card-buttons"><Button tone="primary" onClick={() => void checkNow()}><MessageSquareCheck size={15} /> Check in now</Button>
-          {next && <Button tone="secondary" onClick={() => void mutate((draft, time) => deferCheck(draft, next.id, time))}><Clock3 size={15} /> Snooze</Button>}</div>
+          {next?.status === 'pending' && !next.recoveredAt && <Button tone="secondary" onClick={() => void mutate((draft, time) => deferCheck(draft, next.id, time))}><Clock3 size={15} /> Snooze</Button>}</div>
       </section>
       <section className="panel coach-card">
         <PanelTitle icon={<Sparkles size={17} />} title="Coach insight"><span className="pill pill-purple">{mode === 'demo' ? 'Built-in coach' : prefs.ai.provider === 'ollama' ? 'Ollama enabled' : 'Built-in coach'}</span></PanelTitle>
@@ -149,6 +156,7 @@ export default function Overview() {
       </section>
       <section className="panel commitments-card">
         <PanelTitle icon={<ListChecks size={17} />} title="Today’s commitments"><Link className="icon-button" aria-label="Open my tasks" to="/tasks"><ChevronRight size={18} /></Link></PanelTitle>
+        {upcomingCommitment && <p className="panel-description upcoming-commitment">Next due at {formatTime(upcomingCommitment.due, prefs)} · <Link className="text-action" to={'/tasks?edit=' + upcomingCommitment.entry.id}>{upcomingCommitment.entry.title}</Link></p>}
         {tasks.length ? <div className="commitment-list">{tasks.slice(0, 5).map((entry) => {
           const status = taskDisplayStatus(entry, data, now)
           const checked = status === 'Completed'

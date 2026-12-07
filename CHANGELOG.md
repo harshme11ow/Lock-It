@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0
+
+- Hardened check-in recovery across restarts, clock changes and unavailable windows. Persisted delivery observations and locked schedule snapshots keep deductions attributable to time the app could observe.
+- Added conversational check-ins, quick-add and upcoming-commitment navigation, notification history, and app diagnostics.
+- Added native show/hide, Windows notification registration and notification links to a specific task, check-in, or recovery action.
+- Added context-aware Ollama prompts, private AI diagnostics, and optional reviewable coach observations. The built-in rules still make the scoring-related decision.
+- Added an owner-only canonical daily plan foundation, a two-account smoke runner, an Ollama benchmark runner, and isolated Windows installer acceptance tests.
+
 ## 0.1.0
 
 - Foundation: desktop shell, original Lock It mark, responsive dashboard, onboarding, SQLite repository and isolated demonstration workspace.

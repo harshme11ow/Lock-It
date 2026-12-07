@@ -23,7 +23,10 @@ const COLLECTIONS: &[(&str, &str)] = &[
     ("goalOutbox", "id"),
 ];
 
-const MIGRATION: &str = include_str!("../migrations/001_workspace.sql");
+const MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/001_workspace.sql"),
+    include_str!("../migrations/002_scheduler_coach.sql"),
+];
 
 #[derive(Serialize)]
 pub struct Workspace {
@@ -36,17 +39,23 @@ pub fn connect(path: &Path) -> Result<Connection, rusqlite::Error> {
     db.busy_timeout(Duration::from_secs(5))?;
     db.pragma_update(None, "foreign_keys", true)?;
     db.pragma_update(None, "journal_mode", "WAL")?;
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let version: u32 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    match version {
-        0 => {
-            tx.execute_batch(MIGRATION)?;
-            tx.pragma_update(None, "user_version", 1)?;
-        }
-        1 => (),
-        _ => return Err(rusqlite::Error::InvalidQuery),
+    let latest = MIGRATIONS.len();
+    let version: usize = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version > latest {
+        return Err(rusqlite::Error::InvalidQuery);
     }
-    tx.commit()?;
+    if version < latest {
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let version: usize = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        if version > latest {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        for (index, migration) in MIGRATIONS.iter().enumerate().skip(version) {
+            tx.execute_batch(migration)?;
+            tx.pragma_update(None, "user_version", index + 1)?;
+        }
+        tx.commit()?;
+    }
     Ok(db)
 }
 
@@ -54,7 +63,7 @@ pub fn read(db: &mut Connection, mode: &str) -> Result<Workspace, String> {
     let tx = db.transaction().map_err(|_| "storage unavailable")?;
     let header = tx
         .query_row(
-            "SELECT revision, version, preferences, sync_account FROM workspace WHERE mode = ?1",
+            "SELECT revision, version, preferences, sync_account, scheduler_observed_at, coach_observations FROM workspace WHERE mode = ?1",
             [mode],
             |row| {
                 Ok((
@@ -62,12 +71,14 @@ pub fn read(db: &mut Connection, mode: &str) -> Result<Workspace, String> {
                     row.get::<_, u32>(1)?,
                     row.get::<_, Option<String>>(2)?,
                     row.get::<_, Option<String>>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                    row.get::<_, String>(5)?,
                 ))
             },
         )
         .optional()
         .map_err(|_| "could not read workspace")?;
-    let Some((revision, version, preferences, account)) = header else {
+    let Some((revision, version, preferences, account, observed, memory)) = header else {
         return Ok(Workspace {
             revision: 0,
             data: None,
@@ -77,7 +88,12 @@ pub fn read(db: &mut Connection, mode: &str) -> Result<Workspace, String> {
         .map(|text| serde_json::from_str::<Value>(&text))
         .transpose()
         .map_err(|_| "invalid workspace data")?;
-    let mut data = json!({ "version": version, "preferences": prefs, "syncAccount": account });
+    let memory =
+        serde_json::from_str::<Value>(&memory).map_err(|_| "invalid coach observations")?;
+    let mut data = json!({
+        "version": version, "preferences": prefs, "syncAccount": account,
+        "schedulerObservedAt": observed, "coachMemory": memory
+    });
     for (collection, _) in COLLECTIONS {
         data[*collection] = json!([]);
     }
@@ -120,10 +136,18 @@ pub fn save(db: &mut Connection, mode: &str, expected: u64, data: Value) -> Resu
     }
     let next = revision + 1;
     let preferences = (!data["preferences"].is_null()).then(|| data["preferences"].to_string());
+    let memory = match data.get("coachMemory") {
+        Some(value) if value.is_array() => value.to_string(),
+        None => "[]".to_string(),
+        _ => return Err("invalid coach observations".into()),
+    };
     tx.execute(
-        "INSERT INTO workspace(mode, revision, version, preferences, sync_account) VALUES (?1, ?2, 1, ?3, ?4)
-         ON CONFLICT(mode) DO UPDATE SET revision=excluded.revision, preferences=excluded.preferences, sync_account=excluded.sync_account",
-        params![mode, next, preferences, data["syncAccount"].as_str()],
+        "INSERT INTO workspace(mode, revision, version, preferences, sync_account, scheduler_observed_at, coach_observations)
+         VALUES (?1, ?2, 1, ?3, ?4, ?5, ?6)
+         ON CONFLICT(mode) DO UPDATE SET revision=excluded.revision, preferences=excluded.preferences,
+           sync_account=excluded.sync_account, scheduler_observed_at=excluded.scheduler_observed_at,
+           coach_observations=excluded.coach_observations",
+        params![mode, next, preferences, data["syncAccount"].as_str(), data["schedulerObservedAt"].as_str(), memory],
     ).map_err(|_| "could not save workspace header")?;
     for (collection, key) in COLLECTIONS {
         let items = data[*collection]

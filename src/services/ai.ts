@@ -1,6 +1,8 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
+import { create } from 'zustand'
 import { z } from 'zod'
 import { type Answers, type Preferences, instant } from '../domain/model'
+import { type CoachContext } from '../domain/coachContext'
 
 const feedbackSchema = z.object({
   assessment: z.enum(['sufficient', 'clarify']),
@@ -12,12 +14,61 @@ const feedbackSchema = z.object({
 export type Feedback = z.infer<typeof feedbackSchema>
 type Coach = Pick<Preferences, 'tone' | 'intensity'>
 export interface AIProvider {
-  evaluateResponse(answers: Answers, coach: Coach, signal?: AbortSignal): Promise<Feedback>
+  evaluateResponse(answers: Answers, coach: Coach, signal?: AbortSignal, context?: CoachContext): Promise<Feedback>
   generateFeedback(answers: Answers, coach: Coach, signal?: AbortSignal): Promise<string>
   generateFollowUp(answers: Answers, coach: Coach, signal?: AbortSignal): Promise<string | null>
   generateDailyDebrief(summary: string, signal?: AbortSignal): Promise<string>
   generateWeeklyReview(summary: string, signal?: AbortSignal): Promise<string>
   healthCheck(signal?: AbortSignal): Promise<{ models: string[]; latency: number }>
+}
+
+type Status = 'idle' | 'checking' | 'ready' | 'model-unavailable' | 'offline' | 'timeout' | 'invalid-response' | 'cancelled' | 'unavailable'
+interface AiDiagnostics {
+  status: Status
+  lastSuccess: number | null
+  recentLatency: number[]
+  fallback: boolean
+}
+export const emptyDiagnostics: AiDiagnostics = { status: 'idle', lastSuccess: null, recentLatency: [], fallback: false }
+export const useAiDiagnostics = create<{ byConfig: Record<string, AiDiagnostics> }>(() => ({ byConfig: {} }))
+export const diagnosticsKey = (prefs: Preferences['ai']) => JSON.stringify([prefs.url, prefs.model, prefs.localOnly])
+const latestRun = new Map<string, number>()
+
+function failureStatus(error: unknown, signal?: AbortSignal): Status {
+  if (signal?.aborted) return 'cancelled'
+  if (error instanceof DOMException && error.name === 'TimeoutError') return 'timeout'
+  if (error instanceof SyntaxError || error instanceof z.ZodError) return 'invalid-response'
+  const text = String(error)
+  if (/timed out|timeout/i.test(text)) return 'timeout'
+  if (/HTTP 404|choose an installed/i.test(text)) return 'model-unavailable'
+  if (/failed to fetch|connection failed|network|offline/i.test(text)) return 'offline'
+  if (/return JSON|structured/i.test(text)) return 'invalid-response'
+  return 'unavailable'
+}
+
+async function tracked<T>(key: string, request: () => Promise<T>, signal?: AbortSignal, status?: (result: T) => Status) {
+  const run = (latestRun.get(key) ?? 0) + 1
+  latestRun.set(key, run)
+  const update = (patch: Partial<AiDiagnostics>) => {
+    if (latestRun.get(key) !== run) return
+    useAiDiagnostics.setState(({ byConfig }) => ({
+      byConfig: { ...byConfig, [key]: { ...(byConfig[key] ?? emptyDiagnostics), ...patch } },
+    }))
+  }
+  const begin = performance.now()
+  update({ status: 'checking' })
+  try {
+    const result = await request()
+    const outcome = status?.(result) ?? 'ready'
+    const previous = useAiDiagnostics.getState().byConfig[key]?.recentLatency ?? []
+    update({ status: outcome, lastSuccess: Date.now(), recentLatency: [...previous, Math.round(performance.now() - begin)].slice(-5),
+      fallback: outcome !== 'ready' })
+    return result
+  } catch (error) {
+    const outcome = failureStatus(error, signal)
+    update({ status: outcome, ...(outcome === 'cancelled' ? {} : { fallback: true }) })
+    throw error
+  }
 }
 
 export const responseQuestions = {
@@ -87,6 +138,7 @@ function endpoint(prefs: Preferences['ai']) {
 }
 
 export function ollamaProvider(prefs: Preferences['ai'], token = '', timeout = 12_000): AIProvider {
+  const key = diagnosticsKey(prefs)
   async function request(path: 'tags' | 'chat', body: unknown, signal?: AbortSignal): Promise<unknown> {
     const { base, loopback } = endpoint(prefs)
     if (!loopback && !token) throw new Error('Remote Ollama requires a session access token.')
@@ -95,11 +147,17 @@ export function ollamaProvider(prefs: Preferences['ai'], token = '', timeout = 1
     combined.throwIfAborted()
     if (isTauri()) {
       const requestId = crypto.randomUUID()
-      const cancel = () => { void invoke('cancel_ollama', { requestId }).catch(() => undefined) }
-      combined.addEventListener('abort', cancel, { once: true })
+      let cancel: (() => void) | undefined
+      const aborted = new Promise<never>((_, reject) => {
+        cancel = () => {
+          void invoke('cancel_ollama', { requestId }).catch(() => undefined)
+          reject(combined.reason)
+        }
+        combined.addEventListener('abort', cancel, { once: true })
+      })
       try {
-        return await invoke('ollama_request', { requestId, base, path, body, token: loopback ? '' : token, timeout })
-      } finally { combined.removeEventListener('abort', cancel) }
+        return await Promise.race([aborted, invoke('ollama_request', { requestId, base, path, body, token: loopback ? '' : token, timeout })])
+      } finally { if (cancel) combined.removeEventListener('abort', cancel) }
     }
     const response = await fetch(base + '/api/' + path, {
       method: body ? 'POST' : 'GET', signal: combined, redirect: 'error', credentials: 'omit',
@@ -121,24 +179,24 @@ export function ollamaProvider(prefs: Preferences['ai'], token = '', timeout = 1
     return JSON.parse(content) as unknown
   }
 
-  const review = async (summary: string, signal?: AbortSignal) => z.object({ summary: z.string().min(1).max(1200) })
-    .parse(await chat('Write a short accountability review from the recorded data. Reply with a JSON object with a summary field.', summary.slice(0, 3000), signal)).summary
-  const evaluate: AIProvider['evaluateResponse'] = async (answers, coach, signal) => feedbackSchema.parse(await chat(
-    'Evaluate specificity, relevance, concrete outcome and actionable next step. Give supportive, non-abusive coaching text in the JSON schema supplied.',
+  const review = (summary: string, signal?: AbortSignal) => tracked(key, async () => z.object({ summary: z.string().min(1).max(1200) })
+    .parse(await chat('Write a short accountability review using only the recorded facts. Reply with a JSON object with a summary field.', summary.slice(0, 3000), signal)).summary, signal)
+  const evaluate: AIProvider['evaluateResponse'] = (answers, coach, signal, context) => tracked(key, async () => feedbackSchema.parse(await chat(
+    'Evaluate specificity, relevance, concrete outcome and actionable next step. Use the recorded commitment and goal when provided. Cite only supplied facts and acknowledge missing context. Give advice in the selected voice without insults, threats, or claims about honesty. Use the supplied JSON schema.',
     { outcome: answers.outcome, detail: answers.detail.slice(0, 1000), result: answers.result.slice(0, 1000),
-      next: answers.next.slice(0, 500), when: answers.when, tone: coach.tone, intensity: coach.intensity },
+      next: answers.next.slice(0, 500), when: answers.when, tone: coach.tone, intensity: coach.intensity, context },
     signal, z.toJSONSchema(feedbackSchema),
-  ))
+  )), signal)
   return {
     evaluateResponse: evaluate,
     generateFeedback: async (answers, coach, signal) => (await evaluate(answers, coach, signal)).feedback,
     generateFollowUp: async (answers, coach, signal) => (await evaluate(answers, coach, signal)).followUpQuestion,
     generateDailyDebrief: review, generateWeeklyReview: review,
-    async healthCheck(signal) {
+    healthCheck: (signal) => tracked(key, async () => {
       const begin = performance.now()
       const { models } = z.object({ models: z.array(z.object({ name: z.string() })) }).parse(await request('tags', null, signal))
       return { models: models.map(({ name }) => name), latency: Math.round(performance.now() - begin) }
-    },
+    }, signal, ({ models }) => !prefs.model || !models.includes(prefs.model) ? 'model-unavailable' : 'ready'),
   }
 }
 

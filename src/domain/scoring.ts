@@ -1,4 +1,6 @@
 import { type DailyScore, type Plan, type Task, type Workspace, instant, iso, newId } from './model'
+import { penaltyDeadline } from './scheduling'
+import { rememberObservation } from './coachContext'
 
 export const policyVersion = 1
 export interface ScoreEngine {
@@ -34,12 +36,10 @@ export const scoreEngine: ScoreEngine = {
 
     const unresolved = new Set<string>()
     for (const check of workspace.checks) {
-      if (check.day !== day || !check.required || !check.eligible) continue
+      if (check.day !== day || !check.required || !check.eligible || check.recoveredAt) continue
       if (check.taskId && (exclusions.has(check.taskId) || taskAt(workspace, check.taskId, at)?.status === 'Excused')) continue
       if (check.answeredAt && instant(check.answeredAt) <= at) continue
-      const due = instant(check.at) + check.grace * 60_000
-      const clarification = check.clarificationAt ? instant(check.clarificationAt) + check.grace * 60_000 : due
-      if (at >= Math.max(due, clarification)) unresolved.add(check.id)
+      if (at >= penaltyDeadline(check)) unresolved.add(check.id)
     }
     base.penalty = Math.min(plan.penaltyCap, unresolved.size * plan.penalty)
     base.value = Math.max(0, Math.min(100, 100 - 100 * base.missed / base.committed - base.penalty))
@@ -50,7 +50,8 @@ export const scoreEngine: ScoreEngine = {
 interface ScoreCause { reason: string; taskId?: string; checkId?: string }
 
 export function recordScores(workspace: Workspace, now: number, cause?: ScoreCause) {
-  for (const plan of workspace.plans) updateScore(workspace, plan, now, cause)
+  const known = new Map(workspace.scores.map((entry, index) => [entry.day, index]))
+  for (const plan of workspace.plans) updateScore(workspace, plan, known.get(plan.day) ?? -1, now, cause)
 }
 
 export function excuseHistoricalCommitment(workspace: Workspace, day: string, taskId: string, reason: string, now: number) {
@@ -69,15 +70,15 @@ export function excuseHistoricalCommitment(workspace: Workspace, day: string, ta
     before: previous.value, after: corrected.value, cause: 'Historical excusal of ' + source.title + ' · ' + reason.trim() })
 }
 
-function updateScore(workspace: Workspace, plan: Plan, now: number, cause?: ScoreCause) {
-  const index = workspace.scores.findIndex((entry) => entry.day === plan.day)
+function updateScore(workspace: Workspace, plan: Plan, index: number, now: number, cause?: ScoreCause) {
   const previous: DailyScore | undefined = workspace.scores[index]
   if (previous?.finalAt) return
   const score = scoreEngine.calculate(workspace, plan.day, now)
+  if (score.missed > (previous?.missed ?? 0)) rememberObservation(workspace, plan.day, 'Deadline follow-through', plan.day, now)
   if (previous?.value !== score.value || (score.finalAt && !previous?.finalAt)) {
     const check = score.penalty > (previous?.penalty ?? 0) ? workspace.checks.find((entry) =>
-      entry.day === plan.day && entry.required && entry.eligible && !entry.answeredAt
-      && instant(entry.at) + entry.grace * 60_000 <= now) : undefined
+      entry.day === plan.day && entry.required && entry.eligible && !entry.recoveredAt && !entry.answeredAt
+      && penaltyDeadline(entry) <= now) : undefined
     const missedTask = score.missed > (previous?.missed ?? 0) ? plan.commitments.find((entry) =>
       instant(entry.dueAt) <= now && !workspace.tasks.find((task) => task.id === entry.taskId)?.completedAt) : undefined
     workspace.scoreEvents.push({

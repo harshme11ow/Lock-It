@@ -3,6 +3,7 @@ import { answersSchema, type Answers, type Check, type Recovery, type Workspace,
 import { makeCheck, snoozeCheck } from './scheduling'
 import { recordScores } from './scoring'
 import { updateTask } from './tasks'
+import { rememberObservation } from './coachContext'
 
 export interface CheckInRepository {
   list(day: string): Check[]
@@ -11,6 +12,10 @@ export interface CheckInRepository {
 
 export function openCheck(workspace: Workspace, now: number, taskId: string | null = null) {
   const day = localDay(now, workspace.preferences?.zone ?? 'UTC')
+  const draft = workspace.checks.findLast((entry) => entry.day === day && entry.taskId === taskId
+    && !entry.recoveryId && !entry.required && !/^(schedule|task):/.test(entry.id)
+    && ['pending', 'clarify'].includes(entry.status))
+  if (draft) return draft.id
   const check = makeCheck(newId(), now, day, { taskId })
   workspace.checks.push(check)
   return check.id
@@ -26,6 +31,7 @@ export function saveResponse(workspace: Workspace, id: string, input: Answers, f
   }
   check.answers = answers
   check.firstResponseAt ??= iso(now)
+  if (!followUp && check.status === 'clarify') rememberObservation(workspace, id, 'Check-in clarification', check.day, now)
   if (followUp) check.clarificationAt ??= iso(now)
   check.followUp = followUp ?? ''
   check.overrideReason = options.correction?.trim() ?? ''

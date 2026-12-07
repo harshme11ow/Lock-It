@@ -4,5 +4,8 @@
 - Inject timestamps in domain tests and use explicit IANA timezones for calendar calculations.
 - Keep personal records on-device by default. Share only approved summaries through authorized backend functions.
 - Keep normal and demonstration data separate. Keep credentials out of source and support logs.
+- Use the separate native QA app IDs for installer and upgrade tests. Seed synthetic data and keep the personal installation and SQLite profile out of test automation.
+- Test schedule changes with injected clocks, including skipped grace windows and repeated reconciliation. An unavailable runtime must not create a check-in deduction.
+- Keep model diagnostics free of prompts and responses. Canonical plan sync projects only the fields in the private manifest contract.
 - Run `npm run check`, `npm test`, and affected Playwright flows. Check desktop changes through Cargo on a supported toolchain.
 - Do not deploy or modify an external database without approval.

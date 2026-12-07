@@ -104,7 +104,7 @@ export default function Tasks() {
   const filtered = all.filter((entry) => days.includes(entry.day) && (!category || entry.category === category)
     && (!priority || entry.priority === priority) && (!status || taskDisplayStatus(entry, data, now) === status))
     .sort((a, b) => a.day.localeCompare(b.day) || a.order - b.order)
-  const activeEditor = editing ?? deepLink
+  const activeEditor = editing ?? deepLink ?? (params.has('new') ? 'create' : null)
 
   function changeDate(next: string) {
     if (!next) return
@@ -163,7 +163,7 @@ export default function Tasks() {
       })}
     </section>
     {activeEditor && <TaskEditor key={activeEditor === 'create' ? 'new' : activeEditor.id} day={day} item={activeEditor === 'create' ? undefined : activeEditor}
-      close={() => { setEditing(null); if (deepLink) setParams({}) }} />}
+      close={() => { setEditing(null); if (deepLink || params.has('new')) setParams({}) }} />}
     {carry && <Modal compact title="Move task" close={() => setCarry(null)}><form className="dialog-body form-stack" onSubmit={(event) => {
       event.preventDefault(); void mutate((draft, when) => { saveTask(draft, { ...carry, day: targetDate }, when, carry.id) }).then((ok) => { if (ok) setCarry(null) })
     }}><p>{carry.title}</p><Field label="New date"><input type="date" required value={targetDate} onChange={(event) => setTargetDate(event.target.value)} /></Field><div className="button-row end"><Button type="submit">Move task</Button></div></form></Modal>}
