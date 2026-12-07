@@ -1,4 +1,7 @@
 # Lock It development
+
+Read the [development handoff](docs/DEVELOPMENT_HANDOFF.md) when resuming work or taking over from another agent. It records the latest verified release, the live HarshyPi setup, the ownership of key code paths, and the outstanding acceptance checks. Update the handoff when implementation, deployment, or verified status changes.
+
 - Keep scoring, validation, and calendar rules independent of React, Tauri, and Supabase.
 - Treat the committed daily plan as a snapshot. Preserve event history and introduce versioned, additive migrations.
 - Inject timestamps in domain tests and use explicit IANA timezones for calendar calculations.

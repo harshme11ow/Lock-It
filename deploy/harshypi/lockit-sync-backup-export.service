@@ -1,0 +1,22 @@
+[Unit]
+Description=Publish the verified Lock It SQLite snapshot for HomeLab backup
+
+[Service]
+Type=oneshot
+User=lockit-sync
+Group=lockit-sync
+StateDirectory=lock-it
+StateDirectoryMode=0700
+ExecStart=/usr/bin/python3 -IB /opt/lock-it-sync/export_backup.py
+ReadWritePaths=/var/lib/homelab-lockit-export
+UMask=0027
+NoNewPrivileges=true
+PrivateNetwork=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+CapabilityBoundingSet=
+Nice=15
+CPUWeight=10
+IOWeight=10

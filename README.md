@@ -33,6 +33,7 @@ To configure the online workspace, copy `.env.example` to `.env.local`, use a Su
 
 ## Project docs
 
+- [Development handoff and current status](docs/DEVELOPMENT_HANDOFF.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Scoring](docs/SCORING.md)
 - [Implementation roadmap](docs/ROADMAP.md)

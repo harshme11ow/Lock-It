@@ -29,7 +29,10 @@ CapabilityBoundingSet=
 TasksMax=12
 Nice=10
 CPUWeight=15
+CPUQuota=25%
 IOWeight=20
+MemoryHigh=48M
+MemoryMax=80M
 LogRateLimitIntervalSec=1min
 LogRateLimitBurst=10
 

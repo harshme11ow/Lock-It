@@ -6,7 +6,19 @@ The intended private API is `https://harshypi.taildac125.ts.net:8443/lock-it/api
 
 HarshyPi identified itself through the existing telemetry endpoint as a Raspberry Pi 3 Model B Rev 1.2. The 1:04 p.m. ET sample showed 0.6% CPU, 441 MiB of 905 MiB RAM in use, and 5.83 GiB of 28.69 GiB used on the root filesystem. The portal, app inventory, telemetry, Mission Control, operations, and DNS dashboard returned HTTP 200 over private HTTPS. The proposed Lock It health route returned HTTP 404.
 
-The SSH host fingerprint matched the owner’s pin. The server rejected the deployment identity. Live service configuration, port availability, scheduled backup execution, and before-and-after load comparison still require SSH access. Treat the install and Serve commands below as pending. Use the final endpoint only after it passes the loopback and private HTTPS checks.
+The verified SSH audit found Debian 13.8 on aarch64 with Python 3.13.5 and SQLite 3.46.1. Loopback port 8789 was available. Tailscale Serve exposed only private HTTPS listeners on 443, 8443 and 10443. Port 8443 already had the portal at its root and no Lock It mount. Pi-hole answered a loopback DNS query for localhost. The latest Job Scout backup and HomeLab export jobs both reported success.
+
+HarshyPi passed all seven API, restart and backup tests in an isolated staging directory. In a burst of 40 loopback upload-and-pull pairs, the median was 20.3 ms and p95 was 20.6 ms. The server used approximately 26 MiB peak RSS and 0.79 CPU seconds during the burst. The service limits use 48 MiB memory pressure, an 80 MiB memory ceiling, and a 25% single-core CPU quota. The live install requires a sudo-authorized session.
+
+The disk-backed test on the Pi's ext4 root filesystem measured 73.5 ms median and 112.5 ms p95 for 40 upload-and-pull pairs. The process wrote about 5.4 MiB during the burst. An isolated Windows and Pi test passed bidirectional synchronization over the tailnet SSH tunnel, automatic service recovery, and idempotent operation replay after a forced restart.
+
+## Verified live deployment
+
+Lock It started on December 7, 2026 at 1:12 p.m. ET. The enabled service binds to loopback port 8789 as `lockit-sync`. The expected API is live on the `:8443/lock-it` mount, and the existing Serve listeners and root routes stayed in place. The first verified SQLite backup finished at 1:12 p.m. ET. HomeLab Operations discovers the active service and timer without a portal restart.
+
+Seven HTTPS health checks from Windows took 265 ms median. A disposable credential authenticated successfully and returned HTTP 401 after revocation. A post-install telemetry sample showed 0.7% host CPU and 325 MiB RAM in use. The Lock It process measured approximately 14 MiB resident and 25 MiB peak RSS. The Pi kernel exposes CPU, I/O, and process controllers. The configured systemd memory ceilings require a memory controller and are inactive on this boot.
+
+The HomeLab portal, Job Scout, Mission Control, telemetry, operations, and DNS pages responded after deployment. Pi-hole resolved localhost, and the existing backup jobs retained their last successful results.
 
 ## Preflight
 
@@ -16,7 +28,9 @@ The SSH host fingerprint matched the owner’s pin. The server rejected the depl
 
 ## Install and verify
 
-Place `sync-server/server.py`, `sync-server/schema.sql`, and `sync-server/records-v1.json` in root-owned `/opt/lock-it-sync`. Create the system user and group `lockit-sync` with a disabled shell. Install the three `deploy/harshypi/` units into `/etc/systemd/system` and run `sudo systemctl daemon-reload`. Set `LOCK_IT_PORT` in `/etc/default/lockit-sync` if needed. Set `MemoryHigh`, `MemoryMax`, and `CPUQuota` in a unit drop-in based on the observed process usage and available capacity.
+For the audited HarshyPi layout, stage `deploy/harshypi/install.sh`, the three unit files, `sync-server/server.py`, `sync-server/schema.sql`, and `sync-server/records-v1.json` together in a private directory. Run `sudo /usr/bin/bash /path/to/staging/install.sh` from a trusted terminal. It verifies the existing route and loopback port, takes a root-only Serve snapshot, installs the dedicated account and units, checks loopback, and adds and verifies only the Lock It mount.
+
+For a manual install, place the three runtime files in root-owned `/opt/lock-it-sync`. Create the system user and group `lockit-sync` with a disabled shell. Install the three unit files into `/etc/systemd/system` and run `sudo systemctl daemon-reload`. Set `LOCK_IT_PORT` in `/etc/default/lockit-sync` if needed. Use a unit drop-in if measurements call for other memory or CPU limits.
 
 ```sh
 sudo systemctl start lockit-sync.service
@@ -53,9 +67,15 @@ In the Windows app, open the personal workspace and select **Settings → Synchr
 
 ## Backup, restore, and rollback
 
-The backup service uses the SQLite backup API and checks integrity before rotation. Set `LOCK_IT_BACKUP_KEEP` in `/etc/default/lockit-sync` to change the default 14-copy retention. Customize the timer with `systemctl edit lockit-sync-backup.timer`. Include finalized snapshots from `/var/lib/lock-it/backups` in the approved HomeLab backup process. The operator status command reports database size, registered devices, recent writes and the latest backup. Use `systemctl show` for process resources and uptime.
+The backup service uses the SQLite backup API and checks integrity before rotation. Set `LOCK_IT_BACKUP_KEEP` in `/etc/default/lockit-sync` to change the default 14-copy retention. Customize the timer with `systemctl edit lockit-sync-backup.timer`. The operator status command reports database size, registered devices, recent writes and the latest backup. Use `systemctl show` for process resources and uptime.
 
-Back up before a schema change. To restore, verify the backup on a separate file. Stop only `lockit-sync.service`, archive the old database and its WAL and SHM files, then restore the verified copy as `/var/lib/lock-it/sync.sqlite3` owned by `lockit-sync` with mode `0600`. Start the service and test loopback. If clients are ahead of the restored cursor, preserve their queues and review a new merge before reconnecting.
+The backup timer triggers the separate `lockit-sync-backup-export.service` on success. It validates the latest snapshot, then atomically publishes `/var/lib/homelab-lockit-export/lock-it.sqlite3` with mode `0640` for the HomeLab backup account. The existing HomeLab exporter includes this recent file as `lock-it/lock-it.sqlite3` in the archive used by the encrypted Windows backup. The live archive was extracted and checked against both the Lock It and Job Scout source digests. Both databases passed SQLite integrity checks. The Windows backup schedule is unchanged.
+
+The original HomeLab exporter is available as `homelab_backup.py.before-lockit` in the private staging directory. To remove only the export integration, remove its backup-service drop-in and revert the optional Lock It archive member after comparing the current exporter with that copy. Preserve unrelated edits and any existing backup snapshots.
+
+To re-create this integration, stage `export_backup.py`, `lockit-sync-backup-export.service`, `enable-backup-export.sh` and `extend_homelab_archive.py`. Use the extension script to add the optional archive member and retain a copy of the original HomeLab exporter. Run the staged `enable-backup-export.sh` with sudo. Disabling the Lock It backup timer stops refreshes, and the HomeLab exporter automatically skips a stale snapshot.
+
+Back up before a schema change. To restore, verify the backup on a separate file. Stop only `lockit-sync.service`, archive the old database and its WAL and SHM files, then restore the verified copy as `/var/lib/lock-it/sync.sqlite3` owned by `lockit-sync` with mode `0600`. Start the service and test loopback. Review device revocations against the restored snapshot before reopening the route. If clients are ahead of the restored cursor, preserve their queues and review a new merge before reconnecting.
 
 To roll back, remove the mount created for Lock It, disable its units, and preserve the database and backups.
 

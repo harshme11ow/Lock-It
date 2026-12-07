@@ -1,0 +1,63 @@
+# Lock It development handoff
+
+Last verified December 7, 2026, Eastern time. Treat the deployment observations below as a dated baseline. Check the working tree and, for an authorized production task, the live service before making changes.
+
+## Where to resume
+
+1. Read [AGENTS.md](../AGENTS.md) and run `git status --short`. At handoff, commit `451ac16` contains the main synchronization implementation. The working tree also contains the deployment helper scripts, backup-export units, and deployment documentation updates used for the live rollout. Preserve those changes when preparing a later revision.
+2. Check the [deployment runbook](HOMELAB_DEPLOYMENT.md) for device enrollment, service management, rollback, and recovery. Use the [protocol and storage guide](SYNC_ARCHITECTURE.md) for sync changes and the [troubleshooting guide](TROUBLESHOOTING.md) for connection or cursor issues.
+3. The next user acceptance check is an enrollment and sync run across two installed Windows desktops. The next scheduled Windows Restic run is also awaiting confirmation. The live API, Pi-side backup, archive contents, and isolated cross-host sync have already been verified.
+
+## Release and earlier development
+
+The app is at **0.3.0**. The x64 installer was built with `npm.cmd run tauri build -- --bundles nsis` and verified as version 0.3.0, 4,361,916 bytes. The local artifact is `src-tauri/target/release/bundle/nsis/Lock It_0.3.0_x64-setup.exe`. Rebuild it if the ignored artifact is absent in a different checkout. Update by quitting Lock It, including the tray process, and running the new installer over the existing installation.
+
+| Release | Work to preserve |
+| --- | --- |
+| 0.2.0 | Desktop scheduler and notification hardening, optional Ollama integration, and the Supabase canonical-plan foundation. The [v0.2 report](V0.2_REPORT.md) and [desktop acceptance guide](DESKTOP_ACCEPTANCE.md) record the earlier scope and checks. |
+| 0.2.1 | Coach check-ins present one question at a time in a chat composer, retain progress when reopened, and clarify vague answers. The implementation is in `src/components/CheckInChat.tsx` and `src/domain/checkInConversation.ts`. |
+| 0.2.2 | Short startup, page, dialog, and popover transitions respect Windows and app reduced-motion settings. Page animation is keyed by pathname so opening a task or check-in through query parameters preserves page state. |
+| 0.3.0 | Private HarshyPi sync, enrollment with a backup and preview, durable offline operations, field-level merge and conflict review, and an integrated SQLite backup export. |
+
+## Code map and invariants
+
+| Area | Owning files and behavior |
+| --- | --- |
+| Workspace writes | `src/app/workspace.ts` serializes mutations. `src/services/database.ts` selects the repository. `src-tauri/src/database.rs` and `src-tauri/migrations/003_pi_sync.sql` persist the workspace, outbox, conflicts, and per-scope cursors in the same SQLite revision. The browser preview uses IndexedDB. |
+| Sync engine | `src/domain/piState.ts` defines envelopes and persisted state. `src/domain/piSync.ts` projects approved fields, queues local operations, applies server replies, reviews conflicts, and recalculates synchronized scores. `src/services/piSync.ts` manages enrollment, scheduled exchanges, and retry. |
+| Desktop and UI | `src-tauri/src/pi_sync.rs` validates the private HTTPS endpoint, holds tokens in Windows Credential Manager, bounds requests and replies, and takes local SQLite snapshots. `src/components/PiSyncSettings.tsx` and `src/app/App.tsx` surface enrollment, manual sync, progress, and conflicts. |
+| Accountability | `src/domain/tasks.ts`, `src/domain/scheduling.ts`, `src/domain/checkins.ts`, and `src/domain/scoring.ts` own locked plans, stable recurrence and check-in identities, recovery, historical corrections, and scoring. Keep scoring a deterministic function of synchronized inputs and count each eligible occurrence once. |
+| Server | `sync-server/server.py`, `sync-server/schema.sql`, and `sync-server/records-v1.json` define the standalone Python and SQLite service. Accepted operation IDs have durable replay receipts. Entity revisions govern conflicts, and sequence cursors govern incremental reads. Regenerate wire schemas with `node scripts/generate-sync-schema.mjs` when changing the projection. |
+
+Keep the demo local and preserve the workspace through an outage. Keep Supabase personal task sync mutually exclusive with HarshyPi, while retaining permission-scoped Supabase social features. Private response and recovery text, coaching records, and wellness categories require their own explicit sync choices. Keep device secrets out of any workspace export, handoff, or logs. Use the workstation’s own credentials and personal data only after the user confirms the first merge. Run automated tests with synthetic records and the isolated native QA identities.
+
+## Live HarshyPi rollout
+
+- The [private health endpoint](https://harshypi.taildac125.ts.net:8443/lock-it/api/v1/health) was verified over TLS. Use `https://harshypi.taildac125.ts.net:8443/lock-it/api/v1` as the enrollment base URL. The live path is the `/lock-it` mount on the existing tailnet-only HTTPS listener. It proxies to `127.0.0.1:8789`.
+- `lockit-sync.service` and `lockit-sync-backup.timer` are enabled. The daemon runs as `lockit-sync`, with code in `/opt/lock-it-sync` and state in `/var/lib/lock-it`. The scheduler launches the verified SQLite backup once daily. Its successful completion triggers `lockit-sync-backup-export.service`.
+- The protected export at `/var/lib/homelab-lockit-export/lock-it.sqlite3` is included as `lock-it/lock-it.sqlite3` by `~/projects/homelab/deploy/homelab_backup.py`. The live archive contained both Lock It and Job Scout databases. Both matched their exported digests and passed SQLite integrity checks. The original HomeLab exporter and the before-and-after Tailscale Serve configuration are retained on HarshyPi. Refer to the runbook before changing or rolling back the integration.
+- HomeLab Operations discovered the Lock It units. The existing Serve routes, portal, Job Scout, Mission Control, telemetry, and Pi-hole were checked after deployment. The Pi exposes CPU and I/O controllers. The configured cgroup memory ceilings are inactive on this boot. The process showed about 14 MiB resident and 25 MiB peak RSS. Windows HTTPS health checks measured 265 ms median. The Pi's disk-backed test measured 73.5 ms median and 112.5 ms p95 for an upload followed by a pull.
+- Deployment used verified OpenSSH over Tailscale. The temporary SSH key was removed, and the disposable HTTPS credential was revoked and confirmed rejected. Obtain authorized access for any later production work. Keep existing HomeLab units, routes, and databases outside the scope of Lock It changes.
+
+## Verified tests and commands
+
+The rollout passed TypeScript and lint checks, 47 Vitest tests, 8 Edge browser tests, 3 native Rust tests, and 7 Python API tests on Windows and HarshyPi. The Windows-to-Pi test used an isolated database over a private SSH tunnel and verified upload, pull, automatic restart, and idempotent retry. The live HTTPS test verified valid and revoked device credentials. Actual user enrollment and data transfer between two installed Windows desktops still need to be observed.
+
+```powershell
+npm.cmd run check
+$env:LOCK_IT_TEST_PYTHON = 'C:/path/to/python.exe'
+npm.cmd test
+$env:LOCK_IT_USE_EDGE = '1'
+npm.cmd run test:e2e
+cargo test --release --offline --manifest-path src-tauri/Cargo.toml
+& $env:LOCK_IT_TEST_PYTHON -B sync-server/test_server.py -v
+```
+
+Set `LOCK_IT_TEST_PYTHON` to a working Python interpreter to include the real Python-server test in Vitest. Set `LOCK_IT_E2E_PREBUILT=1` only after building the current frontend. Run native builds from Visual Studio Developer PowerShell with the x64 MSVC toolchain. The [README](../README.md) lists environment prerequisites.
+
+## Remaining acceptance checks
+
+- Issue a separate credential for each Windows computer and enroll both through **Settings → Synchronization**. Confirm the previews before applying existing data. Exercise a task edit, check-in completion, and an offline edit in both directions. Confirm the same plan, check-in status, and score after reconnection.
+- Observe the backup Windows computer's next scheduled encrypted Restic run and verify its restored archive includes the Lock It member. The Pi export and archive were verified independently during deployment.
+
+Update this file after materially changing the architecture, shipping an installer, deploying a service, or completing one of these checks. Keep command details and operational procedures in the linked guides.
