@@ -1,0 +1,195 @@
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::{path::Path, time::Duration};
+
+const COLLECTIONS: &[(&str, &str)] = &[
+    ("tasks", "id"),
+    ("taskEvents", "id"),
+    ("templates", "id"),
+    ("plans", "day"),
+    ("checks", "id"),
+    ("responses", "id"),
+    ("recovery", "id"),
+    ("scores", "day"),
+    ("scoreEvents", "id"),
+    ("scoreCorrections", "id"),
+    ("sessions", "id"),
+    ("wellness", "id"),
+    ("notifications", "id"),
+    ("debriefs", "day"),
+    ("sync", "id"),
+    ("conflicts", "recordId"),
+    ("goalOutbox", "id"),
+];
+
+const MIGRATION: &str = include_str!("../migrations/001_workspace.sql");
+
+#[derive(Serialize)]
+pub struct Workspace {
+    revision: u64,
+    data: Option<Value>,
+}
+
+pub fn connect(path: &Path) -> Result<Connection, rusqlite::Error> {
+    let mut db = Connection::open(path)?;
+    db.busy_timeout(Duration::from_secs(5))?;
+    db.pragma_update(None, "foreign_keys", true)?;
+    db.pragma_update(None, "journal_mode", "WAL")?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let version: u32 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    match version {
+        0 => {
+            tx.execute_batch(MIGRATION)?;
+            tx.pragma_update(None, "user_version", 1)?;
+        }
+        1 => (),
+        _ => return Err(rusqlite::Error::InvalidQuery),
+    }
+    tx.commit()?;
+    Ok(db)
+}
+
+pub fn read(db: &mut Connection, mode: &str) -> Result<Workspace, String> {
+    let tx = db.transaction().map_err(|_| "storage unavailable")?;
+    let header = tx
+        .query_row(
+            "SELECT revision, version, preferences, sync_account FROM workspace WHERE mode = ?1",
+            [mode],
+            |row| {
+                Ok((
+                    row.get::<_, u64>(0)?,
+                    row.get::<_, u32>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|_| "could not read workspace")?;
+    let Some((revision, version, preferences, account)) = header else {
+        return Ok(Workspace {
+            revision: 0,
+            data: None,
+        });
+    };
+    let prefs = preferences
+        .map(|text| serde_json::from_str::<Value>(&text))
+        .transpose()
+        .map_err(|_| "invalid workspace data")?;
+    let mut data = json!({ "version": version, "preferences": prefs, "syncAccount": account });
+    for (collection, _) in COLLECTIONS {
+        data[*collection] = json!([]);
+    }
+    let mut query = tx.prepare(
+        "SELECT collection, payload FROM workspace_record WHERE mode = ?1 ORDER BY collection, ordinal",
+    ).map_err(|_| "could not read records")?;
+    let mut rows = query.query([mode]).map_err(|_| "could not read records")?;
+    while let Some(row) = rows.next().map_err(|_| "could not read records")? {
+        let collection: String = row.get(0).map_err(|_| "invalid workspace collection")?;
+        let payload: String = row.get(1).map_err(|_| "invalid workspace payload")?;
+        data.get_mut(collection)
+            .and_then(Value::as_array_mut)
+            .ok_or("invalid workspace collection")?
+            .push(serde_json::from_str(&payload).map_err(|_| "invalid workspace record")?);
+    }
+    Ok(Workspace {
+        revision,
+        data: Some(data),
+    })
+}
+
+pub fn save(db: &mut Connection, mode: &str, expected: u64, data: Value) -> Result<u64, String> {
+    if data["version"] != 1 || expected >= i64::MAX as u64 || data.to_string().len() > 40_000_000 {
+        return Err("unsupported workspace format or size".into());
+    }
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|_| "storage is busy")?;
+    let revision = tx
+        .query_row(
+            "SELECT revision FROM workspace WHERE mode = ?1",
+            [mode],
+            |row| row.get::<_, u64>(0),
+        )
+        .optional()
+        .map_err(|_| "could not read workspace revision")?
+        .unwrap_or(0);
+    if revision != expected {
+        return Err("revision conflict".into());
+    }
+    let next = revision + 1;
+    let preferences = (!data["preferences"].is_null()).then(|| data["preferences"].to_string());
+    tx.execute(
+        "INSERT INTO workspace(mode, revision, version, preferences, sync_account) VALUES (?1, ?2, 1, ?3, ?4)
+         ON CONFLICT(mode) DO UPDATE SET revision=excluded.revision, preferences=excluded.preferences, sync_account=excluded.sync_account",
+        params![mode, next, preferences, data["syncAccount"].as_str()],
+    ).map_err(|_| "could not save workspace header")?;
+    for (collection, key) in COLLECTIONS {
+        let items = data[*collection]
+            .as_array()
+            .ok_or("invalid workspace collection")?;
+        let existing = {
+            let mut query = tx
+                .prepare("SELECT id FROM workspace_record WHERE mode=?1 AND collection=?2")
+                .map_err(|_| "could not read workspace records")?;
+            let rows = query
+                .query_map(params![mode, collection], |row| row.get::<_, String>(0))
+                .map_err(|_| "could not read workspace records")?;
+            rows.collect::<Result<std::collections::HashSet<_>, _>>()
+                .map_err(|_| "could not read workspace records")?
+        };
+        let mut write = tx.prepare_cached(
+            "INSERT INTO workspace_record(mode,collection,id,ordinal,payload) VALUES (?1,?2,?3,?4,?5)
+             ON CONFLICT(mode,collection,id) DO UPDATE SET ordinal=excluded.ordinal,payload=excluded.payload
+             WHERE workspace_record.ordinal != excluded.ordinal OR workspace_record.payload != excluded.payload",
+        ).map_err(|_| "could not prepare record write")?;
+        let mut seen = std::collections::HashSet::new();
+        for (ordinal, entry) in items.iter().enumerate() {
+            let id = entry[*key]
+                .as_str()
+                .filter(|id| !id.is_empty() && id.len() < 300)
+                .ok_or("invalid record identifier")?;
+            if !seen.insert(id) {
+                return Err("duplicate record identifier".into());
+            }
+            write
+                .execute(params![mode, collection, id, ordinal, entry.to_string()])
+                .map_err(|_| "could not save record")?;
+        }
+        for removed in existing.iter().filter(|id| !seen.contains(id.as_str())) {
+            tx.execute(
+                "DELETE FROM workspace_record WHERE mode=?1 AND collection=?2 AND id=?3",
+                params![mode, collection, removed],
+            )
+            .map_err(|_| "could not remove record")?;
+        }
+    }
+    tx.commit().map_err(|_| "could not commit workspace")?;
+    Ok(next)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejected_snapshot_leaves_committed_records_untouched() {
+        let mut db = connect(Path::new(":memory:")).unwrap();
+        let mut value = json!({"version": 1, "preferences": null, "syncAccount": null});
+        for (collection, _) in COLLECTIONS {
+            value[*collection] = json!([]);
+        }
+        value["tasks"] = json!([{"id":"first"}]);
+        assert_eq!(save(&mut db, "personal", 0, value.clone()), Ok(1));
+        assert_eq!(
+            save(&mut db, "personal", 0, value.clone()),
+            Err("revision conflict".into())
+        );
+        value["tasks"] = json!([{"id":"invalid"}, {"id":"invalid"}]);
+        assert!(save(&mut db, "personal", 1, value).is_err());
+        let stored = read(&mut db, "personal").unwrap();
+        assert_eq!(stored.revision, 1);
+        assert_eq!(stored.data.unwrap()["tasks"][0]["id"], "first");
+    }
+}
