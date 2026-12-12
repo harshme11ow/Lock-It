@@ -63,7 +63,7 @@ try {
             if ($localEnvironment) { throw 'Use a worktree without local service environment files for browser fixtures.' }
             $env:VITE_LOCK_IT_WORKTREE = $null
             $env:LOCK_IT_E2E_PORT = [string]$lane.E2E
-            npm.cmd run test:e2e
+            npm.cmd run test:e2e -- --workers=2
         }
     }
 } finally {

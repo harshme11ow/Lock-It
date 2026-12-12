@@ -50,6 +50,8 @@ Audit reruns passed TypeScript and lint, 55 Vitest, 12 Edge Playwright, 9 Python
 
 Infrastructure now defines AI, Sync, Analytics and Integration/QA roles. Feature work remains unstarted. [Ownership and integration](MULTI_AGENT_WORKFLOW.md) · [Shared contracts](CONTRACTS.md) · [Roadmap](ROADMAP.md)
 
+Setup verification installed the locked dependencies separately in all four worktrees and generated four distinct Windows app IDs and port pairs. Integration passed TypeScript, lint, 55 Vitest tests and all 12 Edge flows on port 4184 with the two-worker launcher. The new native development configurations were generated and inspected. Native worktree launches and live two-device acceptance are still open.
+
 1. Verify a reproducible release candidate and manual Windows acceptance.
 2. Stage two-device sync, then audit and roll out the Pi update only with approval.
 3. Improve AI and analytics against stable contracts. Synthetic AI benchmarks, local sync cases and read-only analytics can run in parallel. Shared schemas and release/production steps are sequential.
