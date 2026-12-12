@@ -40,6 +40,7 @@ To configure the online workspace, copy `.env.example` to `.env.local`, use a Su
 - [Daily accountability sync design](docs/SYNCHRONIZATION.md)
 - [Changelog](CHANGELOG.md)
 - [HarshyPi sync architecture](docs/SYNC_ARCHITECTURE.md)
+- [Intentions, training, and reminder setup](docs/INTENT_REINFORCEMENT.md)
 - [HarshyPi deployment, enrollment, backup, and rollback](docs/HOMELAB_DEPLOYMENT.md)
 - [Sync security](docs/SECURITY.md)
 - [Sync troubleshooting](docs/TROUBLESHOOTING.md)

@@ -104,6 +104,7 @@ export function importWorkspace(text: string) {
   }
   return { ...data, syncAccount: null, sync: [], conflicts: [], goalOutbox: [], schedulerObservedAt: null, piSync: null,
     preferences: data.preferences ? { ...data.preferences, piSetup: 'off' as const } : null,
+    reinforcement: { ...data.reinforcement, device: { ...data.reinforcement.device, desktop: false, tray: false, foreground: false } },
     notifications: data.notifications.map((notice) => validNotificationPath(notice.path) ? notice : { ...notice, path: '/' }) }
 }
 

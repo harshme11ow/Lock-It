@@ -25,7 +25,7 @@ POLICY = 1
 MAX_BODY = 2 * 1024 * 1024
 MAX_RECORD = 384 * 1024
 BATCH = 48
-SCOPES = {'core', 'responses', 'chat', 'memory', 'meal', 'hydration', 'workout', 'sleep', 'wellness'}
+SCOPES = {'core', 'responses', 'chat', 'memory', 'meal', 'hydration', 'workout', 'sleep', 'wellness', 'intentions'}
 WELLNESS = {'meal': 'Meal', 'hydration': 'Hydration', 'workout': 'Workout', 'sleep': 'Sleep', 'wellness': 'Rest day'}
 FIELDS = {
     'profile': 'name zone schedule planning tone intensity penalty penaltyCap defaultScored',
@@ -48,12 +48,13 @@ FIELDS = {
     'coachMemory': 'id kind day at',
     'debriefs': 'day wins improve tomorrow summary',
     'wellness': 'id at kind title notes amount energy sets reps resistance',
+    'reinforcement': 'collection value',
 }
 CORE = {'profile', 'coordination', 'tasks', 'taskEvents', 'templates', 'plans', 'checks',
         'recovery', 'scoreEvents', 'scoreCorrections', 'sessions'}
 OPTIONAL = {'checkText': 'responses', 'responses': 'responses', 'checkChat': 'chat',
             'debriefs': 'chat', 'coachMemory': 'memory', 'taskNotes': 'responses',
-            'eventNotes': 'responses', 'recoveryText': 'responses'}
+            'eventNotes': 'responses', 'recoveryText': 'responses', 'reinforcement': 'intentions'}
 KEY = re.compile(r'^[A-Za-z0-9._:+-]{1,250}$')
 TOKEN = re.compile(r'^li_[A-Za-z0-9_-]{43}$')
 MISSING = object()
@@ -110,6 +111,8 @@ def instant(value):
 def matches_schema(value, schema):
     # The protocol generator emits this subset of draft-2020-12.
     if 'anyOf' in schema and not any(matches_schema(value, option) for option in schema['anyOf']):
+        return False
+    if 'oneOf' in schema and sum(matches_schema(value, option) for option in schema['oneOf']) != 1:
         return False
     if 'const' in schema and value != schema['const'] or 'enum' in schema and value not in schema['enum']:
         return False
@@ -215,6 +218,12 @@ def validate_record(kind, entity, scope, value):
     require(required <= value.keys() <= fields)
     if kind in ('profile', 'coordination'):
         require(entity == kind)
+    elif kind == 'reinforcement':
+        collection, row = value['collection'], value['value']
+        require(entity == collection + ':' + row['id'])
+        if collection == 'opportunities':
+            require(bool(row['intentionId']) != bool(row['review']))
+            require(instant(row['dueAt']) and instant(row['expiresAt']) and row['dueAt'] < row['expiresAt'])
     elif kind in ('plans', 'debriefs'):
         require(date(entity) and value['day'] == entity)
     else:
@@ -316,6 +325,10 @@ def choose(kind, base_revision, payload, resolution, current, previous):
     remote = current['payload'] if current else None
     revision = current['revision'] if current else 0
     if current and remote == payload:
+        return True, remote
+    if (kind == 'reinforcement' and remote and payload and base_revision == 0
+            and payload['collection'] == 'opportunities' and payload['value']['status'] == 'scheduled'
+            and all(payload['value'][field] == remote['value'][field] for field in ('day', 'intentionId', 'review'))):
         return True, remote
     if kind == 'scoreEvents' and remote and payload and payload['id'].startswith(('penalty:', 'final:')):
         return True, remote
@@ -529,7 +542,7 @@ def enrollment_listener(path, database, owner_login):
 def device_identity(db, device):
     server_id = db.execute("SELECT value FROM meta WHERE name='id'").fetchone()[0]
     return {'serverId': server_id, 'deviceId': device['id'], 'deviceName': device['name'],
-            'schema': SCHEMA, 'policy': POLICY}
+            'schema': SCHEMA, 'policy': POLICY, 'intentions': True}
 
 
 def register_device(db, name, token):

@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { Link, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
-import { Activity, Bell, CalendarDays, ChartNoAxesCombined, ChevronDown, CircleCheck, CircleHelp, CircleUserRound, Cloud, CloudOff, Crosshair, HeartPulse, LayoutDashboard, ListTodo, Menu, MessageSquareCheck, Settings2, Target, UsersRound, X } from 'lucide-react'
+import { Activity, Bell, CalendarDays, ChartNoAxesCombined, ChevronDown, CircleCheck, CircleHelp, CircleUserRound, Cloud, CloudOff, Compass, Crosshair, HeartPulse, LayoutDashboard, ListTodo, Menu, MessageSquareCheck, Settings2, Target, UsersRound, X } from 'lucide-react'
 import { useWorkspace } from './workspace'
 import { defaultPreferences, instant } from '../domain/model'
 import { formatDay, formatTime, localDay } from '../domain/calendar'
@@ -11,6 +11,7 @@ import { connectPiAutomatically, piAvailable, piSyncLabel, startPiEnrollment, st
 import { checkInPath, validNotificationPath } from '../domain/notifications'
 import { nextActionableCheck } from '../domain/scheduling'
 import Settings, { Onboarding } from '../pages/Settings'
+import { useDesktopIntentions } from './desktopIntentions'
 
 const Overview = lazy(() => import('../pages/Overview'))
 const Tasks = lazy(() => import('../pages/Tasks'))
@@ -19,12 +20,14 @@ const Analytics = lazy(() => import('../pages/Analytics'))
 const Focus = lazy(() => import('../pages/Focus'))
 const Wellness = lazy(() => import('../pages/Wellness'))
 const Social = lazy(() => import('../pages/Social'))
+const Intentions = lazy(() => import('../pages/Intentions'))
 
 const navigation = [
   { heading: 'WORKSPACE', items: [
     { to: '/', label: 'Overview', icon: LayoutDashboard },
     { to: '/tasks', label: 'My Tasks', icon: ListTodo },
     { to: '/check-ins', label: 'Check-Ins', icon: MessageSquareCheck },
+    { to: '/intentions', label: 'Intentions', icon: Compass },
     { to: '/analytics', label: 'Analytics', icon: ChartNoAxesCombined },
     { to: '/focus', label: 'Focus Mode', icon: Crosshair },
   ] },
@@ -56,6 +59,7 @@ export function App() {
   const setupPending = canConnect && data.preferences?.piSetup !== 'off'
   const account = mode === 'personal' ? session?.user.id : undefined
   const prefs = data.preferences ?? defaultPreferences()
+  useDesktopIntentions()
   const day = localDay(now, prefs.zone)
   const score = data.scores.find((entry) => entry.day === day)?.value
   const next = nextActionableCheck(data.checks, now)
@@ -76,7 +80,7 @@ export function App() {
   useEffect(startPiSync, [])
   useEffect(startPiEnrollment, [])
   useEffect(() => onNativeNotification((path) => {
-    if (validNotificationPath(path) || path === '/tasks?new=1') navigate(path)
+    if (validNotificationPath(path) || ['/tasks?new=1', '/intentions?quick=1', '/intentions?tab=directives'].includes(path)) navigate(path)
   }), [navigate])
   useEffect(() => mode === 'personal' ? onNativeHeartbeat(() => tick(true)) : undefined, [mode, tick])
   useEffect(() => {
@@ -181,6 +185,7 @@ export function App() {
                 <Route path="/" element={<Overview />} />
                 <Route path="/tasks" element={<Tasks />} />
                 <Route path="/check-ins" element={<CheckIns />} />
+                <Route path="/intentions" element={<Intentions />} />
                 <Route path="/analytics" element={<Analytics />} />
                 <Route path="/focus" element={<Focus />} />
                 <Route path="/wellness" element={<Wellness />} />

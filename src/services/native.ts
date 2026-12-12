@@ -6,6 +6,18 @@ import { type NotificationService } from '../domain/notifications'
 
 export const desktop = isTauri()
 export const windowsDesktop = desktop && navigator.userAgent.includes('Windows')
+export const windowsLoginLaunch = () => desktop ? invoke<boolean>('windows_login_launch') : Promise.resolve(false)
+export const foregroundExecutable = () => invoke<string | null>('foreground_executable')
+export const openIntentPanel = () => invoke<void>('open_intention_panel')
+export interface IntentPanelSnapshot { action: string; directive: string; minimum: string; challenge: string; next: string; status: string }
+export const setIntentPanel = (snapshot: IntentPanelSnapshot) => invoke<void>('set_intention_panel', { snapshot })
+export const getIntentPanel = () => invoke<IntentPanelSnapshot | null>('get_intention_panel')
+export const openIntentionsMain = () => invoke<void>('open_intentions_main')
+export const setIntentTray = (enabled: boolean, summary: string) => invoke<void>('set_intention_tray', { enabled, summary })
+export function onIntentTray(action: (id: string) => void) {
+  const registration = listen<string>('lock-it-intention-tray', ({ payload }) => action(payload))
+  return () => { void registration.then((unlisten) => unlisten()).catch(() => undefined) }
+}
 
 export interface DesktopStatus {
   version: string

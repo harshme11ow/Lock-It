@@ -1,6 +1,8 @@
 # Privacy and permissions
 
 - Personal mode works without an account. Check-in text, private AI assessments, wellness, focus notes, and daily reflections stay in the local workspace. JSON exports should be stored securely.
+- Intentions, directives, review answers, failure analysis, and training ratings are private. The optional HarshyPi Intentions scope shares them between enrolled devices. They are excluded from social features and Supabase sync. An explicit coach request sends the current review answers to the configured Ollama provider.
+- Windows foreground cues are off by default. Enabling them checks the active process executable name against local rules. Executable names, local cue delivery records, tray preferences, and consent remain outside the sync projection. Lock It does not collect window titles, text, browsing history, or screenshots.
 - AI is rules-only by default. Configuring Ollama sends the completed check-in fields and bounded relevant task context, or aggregate review text, to the configured server. Optional coach memory stores only event types and dates and can be inspected, deleted, or disabled. AI diagnostics record status and timing in memory. Local-only mode accepts loopback addresses. Remote mode also requires HTTPS and an access token.
 - Online social features expose only the authorized fields for accepted friends. Goal progress sharing is separate from membership and invitations. Blocks and removals revoke permission checks on the server. Goals, achievements, and scores rely on self-reporting.
 - Task sync is opt-in and includes task content. The signed-in account can read its own synchronized task records. Private check-in responses and wellness records are excluded. Conflict copies are retained locally until resolved.

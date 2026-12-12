@@ -1,16 +1,16 @@
 # Lock It development handoff
 
-Last verified December 7, 2026, Eastern time. Treat the deployment observations below as a dated baseline. Check the working tree and, for an authorized production task, the live service before making changes.
+The 0.4.0 workspace update is documented below. Live HarshyPi observations date to December 7, 2026, Eastern time. Check the working tree and, for an authorized production task, the live service before making changes.
 
 ## Where to resume
 
-1. Read [AGENTS.md](../AGENTS.md) and run `git status --short`. Commit `451ac16` contains the original synchronization implementation and `45d7fd4` includes the deployment and backup integration. The 0.3.1 working tree contains the first-launch and automatic-enrollment changes used for the latest rollout. Preserve those changes when preparing a later revision.
+1. Read [AGENTS.md](../AGENTS.md) and run `git status --short`. Commit `451ac16` contains the original synchronization implementation, `45d7fd4` adds deployment and backup integration, and `89097aa` adds first-launch automatic enrollment. The [Intent Reinforcement report](INTENT_REINFORCEMENT.md) covers 0.4.0.
 2. Check the [deployment runbook](HOMELAB_DEPLOYMENT.md) for device enrollment, service management, rollback, and recovery. Use the [protocol and storage guide](SYNC_ARCHITECTURE.md) for sync changes and the [troubleshooting guide](TROUBLESHOOTING.md) for connection or cursor issues.
 3. The next user acceptance check is an enrollment and sync run across two installed Windows desktops. The next scheduled Windows Restic run is also awaiting confirmation. The live API, Pi-side backup, archive contents, and isolated cross-host sync have already been verified.
 
 ## Release and earlier development
 
-The app is at **0.3.1**. The x64 installer was built with `npm.cmd run tauri build -- --bundles nsis` and verified as version 0.3.1. The local artifact is `src-tauri/target/release/bundle/nsis/Lock It_0.3.1_x64-setup.exe`. Rebuild it if the ignored artifact is absent in a different checkout. Update by quitting Lock It, including the tray process, and running the new installer over the existing installation.
+The app is at **0.4.0**. The x64 NSIS installer, isolated widget smoke test, and QA toast delivery to Windows notification history passed on December 12, 2026. Build the installer with `npm.cmd run tauri build -- --bundles nsis`. Bundles land under `src-tauri/target/release/bundle/nsis/` and are ignored by Git. Update by quitting Lock It, including the tray process, and running the matching installer over the existing installation.
 
 | Release | Work to preserve |
 | --- | --- |
@@ -19,6 +19,7 @@ The app is at **0.3.1**. The x64 installer was built with `npm.cmd run tauri bui
 | 0.2.2 | Short startup, page, dialog, and popover transitions respect Windows and app reduced-motion settings. Page animation is keyed by pathname so opening a task or check-in through query parameters preserves page state. |
 | 0.3.0 | Private HarshyPi sync, enrollment with a backup and preview, durable offline operations, field-level merge and conflict review, and an integrated SQLite backup export. |
 | 0.3.1 | First-launch Windows workspace prompt, owner-only Tailscale enrollment, automatic restore of a saved profile, background retries, and a local-only option. Existing workspaces can select **Connect workspace** in the sidebar. |
+| 0.4.0 | Intentions, daily and weekly behavioral reviews, progressive training, private cue exports, an optional device-local Windows cue layer, and opt-in Intentions sync with a version-aware HarshyPi service. |
 
 ## Code map and invariants
 
@@ -29,6 +30,7 @@ The app is at **0.3.1**. The x64 installer was built with `npm.cmd run tauri bui
 | Desktop and UI | `src-tauri/src/pi_sync.rs` validates the private HTTPS endpoint, holds tokens in Windows Credential Manager, bounds requests and replies, and takes local SQLite snapshots. `src/components/PiSyncSettings.tsx` and `src/app/App.tsx` surface enrollment, manual sync, progress, and conflicts. |
 | Accountability | `src/domain/tasks.ts`, `src/domain/scheduling.ts`, `src/domain/checkins.ts`, and `src/domain/scoring.ts` own locked plans, stable recurrence and check-in identities, recovery, historical corrections, and scoring. Keep scoring a deterministic function of synchronized inputs and count each eligible occurrence once. |
 | Server | `sync-server/server.py`, `sync-server/schema.sql`, and `sync-server/records-v1.json` define the standalone Python and SQLite service. Accepted operation IDs have durable replay receipts. Entity revisions govern conflicts, and sequence cursors govern incremental reads. Regenerate wire schemas with `node scripts/generate-sync-schema.mjs` when changing the projection. |
+| Intent Reinforcement | `src/domain/reinforcementModel.ts` owns the versioned record schemas. `reinforcement.ts` manages cue scheduling and lifecycle. `reinforcementReview.ts` manages reviews, training and statistics. Migration 004 stores individual workspaces’ reinforcement state in SQLite along with its transaction revision. `src/pages/Intentions.tsx` and `src/components/Intent*.tsx` own the UI. `src/app/desktopIntentions.ts` connects the Windows tray, widget, and foreground cues. |
 
 Keep the demo local and preserve the workspace through an outage. Keep Supabase personal task sync mutually exclusive with HarshyPi, while retaining permission-scoped Supabase social features. Private response and recovery text, coaching records, and wellness categories require their own explicit sync choices. Keep device secrets out of any workspace export, handoff, or logs. Use the workstation’s own credentials and personal data only after the user confirms the first merge. Run automated tests with synthetic records and the isolated native QA identities.
 

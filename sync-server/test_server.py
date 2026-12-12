@@ -69,6 +69,34 @@ class SyncHTTPTest(unittest.TestCase):
         self.assertEqual(result, status, body)
         return body
 
+    def test_intention_scope_requires_opt_in_and_preserves_recorded_outcomes(self):
+        status, identity = self.call('GET', '/api/v1/device', self.a)
+        self.assertEqual(status, 200)
+        self.assertTrue(identity['intentions'])
+        row = dict(id=str(uuid4()), intentionId=str(uuid4()), review=None, day='2026-12-07', source='startup',
+                   dueAt='2026-12-07T07:00:00.000Z', expiresAt='2026-12-07T07:30:00.000Z', status='reported',
+                   snoozeUntil=None, acknowledgedAt=None, dismissedAt=None, startedAt=None,
+                   reportedAt='2026-12-07T07:03:00.000Z', eligible=True, awareness='timely', execution='completed',
+                   failure=None, notes='', cueHelpful=True, initiationMinutes=3)
+        payload = dict(collection='opportunities', value=row)
+        entity = 'opportunities:' + row['id']
+        original = self.op(self.a, payload, kind='reinforcement', entity=entity, scope='intentions')
+        uploaded = self.exchange(self.a, original, scope='intentions')
+        self.assertEqual(uploaded['receipts'][0]['status'], 'accepted')
+        self.assertEqual(self.exchange(self.b)['changes'], [])
+        self.assertEqual(self.exchange(self.b, scope='intentions')['changes'][0]['payload'], payload)
+        scheduled = dict(payload, value=dict(row, status='scheduled', awareness='unknown', execution='unknown', reportedAt=None))
+        duplicate = self.op(self.b, scheduled, kind='reinforcement', entity=entity, scope='intentions')
+        reply = self.exchange(self.b, duplicate, scope='intentions')['receipts'][0]
+        self.assertEqual(reply['status'], 'accepted')
+        self.assertEqual(reply['record']['payload'], payload)
+        edited = dict(payload, value=dict(row, notes='Second observation'))
+        stale = self.op(self.b, edited, kind='reinforcement', entity=entity, scope='intentions')
+        self.assertEqual(self.exchange(self.b, stale, scope='intentions')['receipts'][0]['status'], 'conflict')
+        invalid = dict(payload, value=dict(row, foregroundExecutable='private.exe'))
+        bad = self.op(self.b, invalid, kind='reinforcement', entity=entity, scope='intentions')
+        self.exchange(self.b, bad, scope='intentions', status=400)
+
     def test_enrollment_replay_incremental_and_restart(self):
         status, identity = self.call('GET', '/api/v1/device', self.a)
         self.assertEqual(status, 200)

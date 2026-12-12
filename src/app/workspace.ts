@@ -7,9 +7,10 @@ import { nativeBatch, queueNotifications } from '../domain/notifications'
 import { liveChecks, schedulerWasInterrupted, wakingWindow } from '../domain/scheduling'
 import { recordScores } from '../domain/scoring'
 import { expandRecurring } from '../domain/tasks'
-import { setQuickAdd, setTray, systemNotifications, windowsDesktop } from '../services/native'
+import { setQuickAdd, setTray, systemNotifications, windowsDesktop, windowsLoginLaunch } from '../services/native'
 import { repository, RevisionConflict, type WorkspaceMode } from '../services/database'
 import { captureSyncChanges, preserveEditedSetupProfile } from '../domain/piSync'
+import { canSendDesktopCue, minute, reconcileReinforcement, workspaceSignals, type Signal } from '../domain/reinforcement'
 
 type Mutation = (data: Workspace, now: number) => void
 interface WorkspaceStore {
@@ -19,7 +20,7 @@ interface WorkspaceStore {
   status: 'loading' | 'ready' | 'failed'
   error: string
   load: (mode?: WorkspaceMode) => Promise<void>
-  mutate: (change: Mutation, options?: { remote?: boolean; background?: boolean; piRemote?: boolean }) => Promise<boolean>
+  mutate: (change: Mutation, options?: { remote?: boolean; background?: boolean; piRemote?: boolean; signals?: Signal[] }) => Promise<boolean>
   tick: (force?: boolean) => void
   clearError: () => void
 }
@@ -83,7 +84,11 @@ export const useWorkspace = create<WorkspaceStore>((set, get) => ({
         set({ status: 'failed', error: 'Lock It could not open the workspace. Your saved data has been preserved.' })
       }
     })
-    if (choice === 'personal') await get().mutate(() => undefined, { background: true })
+    if (choice === 'personal') {
+      const signals: Signal[] = [{ kind: 'startup', key: 'startup' }]
+      if (windowsDesktop && await windowsLoginLaunch().catch(() => false)) signals.push({ kind: 'login', key: 'login' })
+      await get().mutate(() => undefined, { background: true, signals })
+    }
   },
   async mutate(change, options) {
     let success = false
@@ -107,6 +112,10 @@ export const useWorkspace = create<WorkspaceStore>((set, get) => ({
           preserveEditedSetupProfile(state.data, data)
           if (!options?.piRemote) {
             reconcile(data, now)
+            const signals = data.reinforcement.settings.enabled ? workspaceSignals(state.data, data) : []
+            if (lastObservation !== null && now - lastObservation >= 20 * minute)
+              signals.push({ kind: 'resume', key: 'resume' })
+            reconcileReinforcement(data, now, [...signals, ...(options?.signals ?? [])])
             captureSyncChanges(state.data, data, now)
           }
         }
@@ -129,14 +138,23 @@ export const useWorkspace = create<WorkspaceStore>((set, get) => ({
               const [start, end] = wakingWindow(day, prefs)
               return now >= start && now < end
             })
-            if (prefs?.notifications && awake) {
+            if (prefs && (prefs.notifications && awake || canSendDesktopCue(data))) {
               const known = new Set(state.data.notifications.map((entry) => entry.id))
+              const latest = new Set(data.reinforcement.device.deliveries.filter((entry) => entry.at === iso(now)
+                && entry.channel === 'desktop').map((entry) => entry.id))
               void systemNotifications.permitted().then(async (granted) => {
                 if (!granted) return
-                const sync = data.piSync
+                const current = get()
+                if (current.mode !== 'personal') return
+                const sync = current.data.piSync
                 const otherDevice = sync?.enabled && sync.preferredReminder && sync.preferredReminder !== sync.deviceId
                   && sync.lastSync && navigator.onLine && now - instant(sync.lastSync) < sync.interval * 4000
-                for (const notice of nativeBatch(data.notifications.filter((item) => !known.has(item.id)), now)) {
+                const fresh = data.notifications.filter((item) => !known.has(item.id))
+                const regular = prefs.notifications && awake ? nativeBatch(fresh.filter((item) => item.group !== 'Intentions'), now) : []
+                const cues = canSendDesktopCue(current.data) && current.data.reinforcement.settings.enabled &&
+                  !current.data.reinforcement.device.quiet ? fresh.filter((item) =>
+                    item.group === 'Intentions' && latest.has(item.path.split('=')[1])) : []
+                for (const notice of [...regular, ...cues]) {
                   if (otherDevice && notice.path.startsWith('/check-ins?')) continue
                   await systemNotifications.notify(notice.title, notice.body, notice.path).catch(() => undefined)
                 }

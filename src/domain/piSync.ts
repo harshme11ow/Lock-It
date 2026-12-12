@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { defaultPreferences, iso, newId, workspaceSchema, type Workspace } from './model'
 import { scoreEngine } from './scoring'
 import { checkInPath } from './notifications'
+import { emptyReinforcement, reinforcementRecordSchema, type Reinforcement } from './reinforcementModel'
 import { syncScopes, type EntityRecord, type PiSyncState, type RemoteRecord, type SyncExchange,
   type SyncIdentity, type SyncKind, type SyncOperation, type SyncOptions, type SyncScope } from './piState'
 
@@ -30,16 +31,19 @@ export const wireSchemas = {
   checks: check.omit({ answers: true, followUp: true, overrideReason: true, chat: true }),
   checkText: check.pick({ id: true, answers: true, followUp: true, overrideReason: true }),
   checkChat: z.object({ id: check.shape.id, chat: check.shape.chat.unwrap() }),
+  reinforcement: reinforcementRecordSchema,
 }
 
 const optionalScopes = {
   checkText: 'responses', responses: 'responses', checkChat: 'chat', coachMemory: 'memory', debriefs: 'chat',
   taskNotes: 'responses', eventNotes: 'responses', recoveryText: 'responses',
+  reinforcement: 'intentions',
 } as const
 const wellnessScopes = { Meal: 'meal', Hydration: 'hydration', Workout: 'workout', Sleep: 'sleep', 'Rest day': 'wellness' } as const
 const deletable = new Set<SyncKind>(['templates', 'checks', 'checkText', 'checkChat', 'taskNotes', 'eventNotes',
   'recoveryText', 'coachMemory', 'debriefs', 'wellness'])
 const defaultRecoveryAction = 'Recovery action'
+const reinforcementDefaults = emptyReinforcement()
 type Payload = EntityRecord['payload']
 export const recordKey = (kind: SyncKind, entity: string) => kind + ':' + entity
 
@@ -50,6 +54,10 @@ function scopeFor(kind: SyncKind, payload: Payload): SyncScope {
 
 function identifier(kind: SyncKind, payload: NonNullable<Payload>): string {
   if (kind === 'profile' || kind === 'coordination') return kind
+  if (kind === 'reinforcement') {
+    const record = reinforcementRecordSchema.parse(payload)
+    return `${record.collection}:${record.value.id}`
+  }
   return String(kind === 'plans' || kind === 'debriefs' ? payload.day : payload.id)
 }
 
@@ -82,6 +90,19 @@ export function projectWorkspace(data: Workspace, scopes: SyncScope[]): Map<stri
   }
   if (data.preferences) add('profile', profile.parse(data.preferences))
   if (data.piSync?.preferredReminder) add('coordination', { deviceId: data.piSync.preferredReminder })
+  if (scopes.includes('intentions')) {
+    const shared = data.reinforcement
+    for (const collection of ['directives', 'intentions', 'opportunities', 'reviews', 'challenges', 'attempts'] as const) {
+      for (const value of shared[collection]) add('reinforcement', { collection, value })
+    }
+    for (const collection of ['settings', 'training'] as const) {
+      const key = recordKey('reinforcement', `${collection}:${collection}`)
+      const state = data.piSync
+      if (state?.heads[key] || state?.outbox[key] || !equal(shared[collection], reinforcementDefaults[collection])) {
+        add('reinforcement', { collection, value: shared[collection] })
+      }
+    }
+  }
   for (const kind of Object.keys(collections) as (keyof typeof collections)[]) {
     if (kind === 'wellness' ? !scopes.some((scope) => Object.values(wellnessScopes).some((item) => item === scope))
       : !scopes.includes(scopeFor(kind, null))) continue
@@ -135,12 +156,34 @@ function applyPrivate(data: Workspace, kind: SyncKind, entity: string) {
   if (known && selectedScopes(state).includes(known.scope) && !state.outbox[key] && !state.conflicts[key]) applyRecord(data, known)
 }
 
+function upsert<T extends { id: string }>(rows: T[], value: T) {
+  const index = rows.findIndex((row) => row.id === value.id)
+  if (index === -1) rows.push(value)
+  else rows[index] = value
+}
+
+function applyReinforcement(data: Reinforcement, payload: Payload) {
+  const record = reinforcementRecordSchema.parse(payload)
+  switch (record.collection) {
+    case 'directives': upsert(data.directives, record.value); break
+    case 'intentions': upsert(data.intentions, record.value); break
+    case 'opportunities': upsert(data.opportunities, record.value); break
+    case 'reviews': upsert(data.reviews, record.value); break
+    case 'challenges': upsert(data.challenges, record.value); break
+    case 'attempts': upsert(data.attempts, record.value); break
+    case 'settings': data.settings = record.value; break
+    case 'training': data.training = record.value; break
+  }
+}
+
 function applyRecord(data: Workspace, record: EntityRecord) {
   const { kind, entity, payload } = record
   if (kind === 'profile' && payload) {
     data.preferences = { ...(data.preferences ?? defaultPreferences()), ...profile.parse(payload) }
   } else if (kind === 'coordination' && payload && data.piSync) {
     data.piSync.preferredReminder = wireSchemas.coordination.parse(payload).deviceId
+  } else if (kind === 'reinforcement' && payload) {
+    applyReinforcement(data.reinforcement, payload)
   } else if (kind === 'checks') {
     const existing = data.checks.find((item) => item.id === entity)
     if (payload) {

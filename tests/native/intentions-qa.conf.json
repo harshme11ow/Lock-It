@@ -1,0 +1,9 @@
+{
+  "productName": "Lock It Intentions QA",
+  "mainBinaryName": "lock-it-intentions-qa",
+  "identifier": "com.lockit.accountability.qa.intentions",
+  "build": { "beforeBuildCommand": "" },
+  "app": {
+    "windows": [{ "label": "main", "title": "Lock It Intentions QA", "width": 1200, "height": 850, "minWidth": 420, "minHeight": 560 }]
+  }
+}

@@ -10,7 +10,7 @@ import { Button, ErrorText, Field, Modal, PanelTitle } from './ui'
 const scopeLabels = {
   responses: 'Written check-in responses and recovery notes', chat: 'Coach chats and daily debriefs',
   memory: 'Coach memory', meal: 'Meals', hydration: 'Hydration', workout: 'Workouts', sleep: 'Sleep',
-  wellness: 'Other wellness records',
+  wellness: 'Other wellness records', intentions: 'Intentions, directives, training, and private reviews',
 } as const
 const kindLabels = {
   profile: 'Profile and settings', coordination: 'Reminder device', tasks: 'Task', taskEvents: 'Task event',
@@ -18,7 +18,7 @@ const kindLabels = {
   checkChat: 'Coach conversation', taskNotes: 'Task completion notes', eventNotes: 'Task event notes',
   recoveryText: 'Recovery notes', responses: 'Check-in response', recovery: 'Recovery action',
   scoreEvents: 'Score event', scoreCorrections: 'Score correction', sessions: 'Focus session',
-  coachMemory: 'Coach observation', debriefs: 'Daily debrief', wellness: 'Wellness entry',
+  coachMemory: 'Coach observation', debriefs: 'Daily debrief', wellness: 'Wellness entry', reinforcement: 'Intentions record',
 }
 
 export function PiSyncSettings() {
@@ -74,6 +74,8 @@ export function PiSyncSettings() {
             <div><dt>Pending uploads</dt><dd>{Object.keys(state.outbox).length}</dd></div>
             <div><dt>Conflicts</dt><dd>{Object.keys(state.conflicts).length}</dd></div>
           </dl>
+          {state.enabled && state.scopes.includes('intentions') && connection.intentionsAvailable === false &&
+            <p className="muted">HarshyPi needs an update to receive Intentions. These records stay on this computer while core synchronization continues.</p>}
           <label className="checkbox-row"><input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} /> Enable synchronization</label>
           <label className="checkbox-row"><input type="checkbox" checked={state.preferredReminder === state.deviceId}
             disabled={busy || Boolean(state.outbox['coordination:coordination'] || state.conflicts['coordination:coordination'])}
@@ -134,6 +136,8 @@ export function PiSyncSettings() {
           <div><dt>Upload</dt><dd>{preview.counts.uploads}</dd></div><div><dt>Download</dt><dd>{preview.counts.downloads}</dd></div>
           <div><dt>Already match</dt><dd>{preview.counts.matches}</dd></div><div><dt>Conflicts</dt><dd>{preview.counts.conflicts}</dd></div>
         </dl>
+        {preview.options.scopes.includes('intentions') && !preview.identity.intentions &&
+          <p className="muted">Core synchronization can start now. Intentions will sync after the HarshyPi service is updated.</p>}
         {preview.counts.recurringDuplicates > 0 && <ErrorText>{preview.counts.recurringDuplicates} recurring dates have different task IDs on the server. Resolve those duplicates before enrolling.</ErrorText>}
         <ErrorText>{error}</ErrorText>
         <div className="button-row end"><Button tone="quiet" disabled={busy} onClick={() => setPreview(null)}>Cancel</Button>
