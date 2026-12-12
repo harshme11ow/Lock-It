@@ -23,3 +23,13 @@ The desktop process uses Tauri's single-instance guard and starts a native 15-se
 Notifications use bounded internal routes and are dispatched after the SQLite revision is saved. Windows uses the installer-registered AppUserModelID for native toasts. Large resume batches remain in the app, with at most two native notices per reconciliation. Global quick-add is registered through a native command after the user enables it.
 
 The additive SQLite migration stores the heartbeat and opt-in coaching observations alongside existing records. The [canonical sync design](SYNCHRONIZATION.md) covers the new private plan manifest and the staged path to multi-device accountability.
+
+## Current personal synchronization and Intentions
+
+`src/app/workspace.ts` serializes the mutation and reconciliation boundary. `src/services/database.ts` selects IndexedDB or Tauri SQLite commands. Native saves check the revision and commit in one transaction. Migration 003 persists Pi state, outbox, conflicts and cursors. Migration 004 adds Intentions data. Old backups receive empty defaults.
+
+`src/domain/piState.ts` and `piSync.ts` own wire validation and projections. `src/services/piSync.ts` owns retry, enrollment and exchange scheduling. `src-tauri/src/pi_sync.rs` owns HTTPS and Credential Manager. HarshyPi runs an independent Python service and a dedicated SQLite journal. Automatic enrollment uses a private Tailscale Unix socket. Supabase social data is separate. Its optional personal task sync and HarshyPi are mutually exclusive. The Supabase manifest foundation has a dormant desktop publisher.
+
+`reinforcementModel.ts`, `reinforcement.ts` and `reinforcementReview.ts` keep cue lifecycle, outcomes and training independent of the accountability score. Device consent, foreground settings and delivery journals stay local. Private Intentions sync is opt-in and requires a matching server capability.
+
+See the [shared contracts](CONTRACTS.md), [ownership matrix](MULTI_AGENT_WORKFLOW.md), and [project state](PROJECT_STATE.md).

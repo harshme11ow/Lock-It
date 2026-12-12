@@ -1,5 +1,7 @@
 # Lock It development handoff
 
+See [Project State](PROJECT_STATE.md) for the December 12 audit and [Multi-agent Workflow](MULTI_AGENT_WORKFLOW.md) for assigned worktrees, ownership, and integration.
+
 The 0.4.0 workspace update is documented below. Live HarshyPi observations date to December 7, 2026, Eastern time. Check the working tree and, for an authorized production task, the live service before making changes.
 
 ## Where to resume

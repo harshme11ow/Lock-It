@@ -1,0 +1,12 @@
+# Shared contracts
+
+| Contract | Boundary and invariants | Owner |
+| --- | --- | --- |
+| Workspace and storage | `Workspace`, `Preferences`, `Task`, `Plan`, `Check`, `Answers` in `src/domain/model.ts`. `WorkspaceRepository` in `src/services/database.ts` loads/saves revisions. Serialize mutation, persist atomically, separate demo and personal stores, and validate old JSON backups. | Integration |
+| Native migrations | `src-tauri/migrations` 001 workspace/records, 002 scheduler and coach metadata, 003 Pi sync, 004 reinforcement. Append an additive migration and register it in `src-tauri/src/database.rs`. Retest older profiles and rollback on error. | Integration |
+| Scoring and check-in lifecycle | Use explicit IANA zones and injected timestamps. Preserve locked commitments, due times, grace, policy, and local close time. Deduplicate eligible served checks by stable ID. Sleep/unavailable runtime cannot incur inferred deductions. Preserve score history and explicit corrections. | Integration |
+| Coaching | `AIProvider` in `src/services/ai.ts`, `Feedback` in `checkInCoach.ts`, `CoachContext` in `coachContext.ts`. Deterministic adequacy, validated and cancellable advisory model output, bounded context, no prompt/response diagnostics. | AI for provider; Integration for persisted transcript/memory shape |
+| HarshyPi | `SyncOperation`, `SyncIdentity`, `SyncExchange`, `RemoteRecord`, `PiSyncState` in `piState.ts`. v1 schema/policy, authenticated UUIDs, durable replay receipts, per-scope cursors, tombstones and revision conflicts. Apply cursors with records and outbox atomically. Opt in to sensitive scopes and handle absent capability. Regenerate `records-v1.json` with `node scripts/generate-sync-schema.mjs`. | Sync |
+| Supabase | `supabase/migrations` owner-only CAS manifests, receipts and RLS. Separately authorized social summaries. Pi and Supabase personal sync are mutually exclusive. | Integration |
+| Intentions | Versioned records in `reinforcementModel.ts`. Keep cue delivery, acknowledgment, awareness and execution separate. Unknown outcomes remain unknown. Training changes require approval. Keep device-only journal, consent and executable names outside Pi projections. | Integration |
+| Release | One owner changes manifests/locks, native ID, capabilities, navigation and shared stores. Branch reviews cover callers, backward compatibility and migration order. | Integration |

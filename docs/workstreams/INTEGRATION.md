@@ -1,0 +1,9 @@
+# Assignment · Integration and Quality Assurance Engineer
+
+Work in `integration` on `integration/multi-agent`. Verify branch, root and status. Read [AGENTS](../../AGENTS.md), [contracts](../CONTRACTS.md), [workflow](../MULTI_AGENT_WORKFLOW.md), [project state](../PROJECT_STATE.md), and [desktop acceptance](../DESKTOP_ACCEPTANCE.md). Your objective is a reviewed, reproducible release after cross-feature testing.
+
+- Own shared models, scheduling/scoring/check-in lifecycle, stores, navigation, manifests, lockfiles, Tauri configuration, local migration sequence, Supabase migrations, shared tests and QA IDs. Review feature handoffs and coordinate shared changes with affected owners before editing. Preserve exact score and sync invariants, accessible behavior, and private data separation.
+- Review the baseline and accept compatible branches one at a time. If a feature depends on a shared change, commit the prerequisite first and have its callers merge/retest. Run focused regression gates after each merge and full tests before a release candidate. Preserve `baseline/v0.4.0` as a local source return point.
+- Plan isolated Windows fresh and upgrade runs, actual sleep/wake, notification activation and auth-sensitive functionality. Use synthetic records exclusively. Verify migration and rollback on disposable databases. Review restored backups and permissions only in approved environments.
+- Acceptance requires `npm.cmd run check`, Vitest including Python fixture when available, the full Playwright suite, local Python service tests, Rust, and the NSIS candidate with provenance and artifact hash. Record version, test outputs, remaining manual limits, and contract changes in project state. Copy no credentials or personal profiles.
+- Commit Integration decisions and hand off the exact candidate commit and reviewed merge order. Main, GitHub publication and external deployments require user approval. Never merge into a dirty checkout.

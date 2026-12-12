@@ -7,7 +7,7 @@ import { exchangeSchema, identitySchema, type PiSyncState, type RemoteRecord, ty
 import { iso } from '../domain/model'
 import { windowsDesktop } from './native'
 
-export const piAvailable = windowsDesktop
+export const piAvailable = windowsDesktop && import.meta.env.VITE_LOCK_IT_WORKTREE !== '1'
 export const defaultSyncUrl = 'https://harshypi.taildac125.ts.net:8443/lock-it/api/v1'
 type Phase = 'idle' | 'uploading' | 'downloading' | 'synced' | 'offline' | 'unavailable'
 export const usePiConnection = create<{ phase: Phase; error: string; lastSuccess: number; intentionsAvailable?: boolean }>(() => ({

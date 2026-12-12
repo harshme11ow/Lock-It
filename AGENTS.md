@@ -1,5 +1,12 @@
 # Lock It development
 
+Read [PROJECT_STATE.md](docs/PROJECT_STATE.md) for the current release and verification status. Update it after significant milestones or deployments. Read [architecture](docs/ARCHITECTURE.md), [contracts](docs/CONTRACTS.md), and the assigned [workstream](docs/workstreams/) before editing.
+
+- Follow the [worktree workflow and ownership matrix](docs/MULTI_AGENT_WORKFLOW.md). Verify the working directory, branch and Git status before edits. Use only the assigned branch and worktree.
+- Route shared-contract changes through the named owner and Integration. Include affected callers, compatibility, migration and test details in the handoff.
+- Commit focused changes to the assigned branch. Report exact commits, test results and blockers. Integration reviews and merges. Direct edits to main, force pushes, branch deletion, and editing another agent’s worktree are outside this workflow.
+- Use isolated launcher ports and synthetic data. Keep personal app data and production credentials outside development. Obtain user approval for pushes or deployments.
+
 Read the [development handoff](docs/DEVELOPMENT_HANDOFF.md) when resuming work or taking over from another agent. It records the latest verified release, the live HarshyPi setup, the ownership of key code paths, and the outstanding acceptance checks. Update the handoff when implementation, deployment, or verified status changes.
 
 - Keep scoring, validation, and calendar rules independent of React, Tauri, and Supabase.

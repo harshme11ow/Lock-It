@@ -1,0 +1,8 @@
+# Assignment · Analytics and User Experience Engineer
+
+Work in the `analytics` worktree on `workstream/analytics-ux`. Verify branch, root and status. Read [AGENTS](../../AGENTS.md), [contracts](../CONTRACTS.md), [workflow](../MULTI_AGENT_WORKFLOW.md), [project state](../PROJECT_STATE.md), and [scoring](../SCORING.md). Your objective is to make progress and recovery visible without changing existing policy or persisted records.
+
+- Own Overview and Analytics screens, `src/domain/analytics.ts`, `IntentAnalytics.tsx`, `IntentOverview.tsx`, and new focused analytics tests/styles. Work on useful timelines, recovery follow-through, score-event visualization, empty and unknown states, responsiveness and accessible keyboard operation.
+- Consume current `Workspace`, score-events, check-in and Intentions records as read-only snapshots. Honor explicit timezones and sample counts. Preserve rest/unrated states, no inferred failures from missing data, and the distinction between accountability and behavioral metrics. Do not infer new score rules.
+- AI owns chat/composer and provider behavior. Integration owns the shared Check-Ins page shell, styles, navigation, stores, manifests and schemas. Propose shared edits before implementation. Read-only fixtures and presentation can proceed immediately.
+- Acceptance requires stable analytics against synthetic workspaces, accessible chart data and controls, preserved navigation and reduced-motion behavior, and no new data exposure. Run `npm.cmd run check`, `npm.cmd test`, and affected Playwright flows on the assigned port. Commit and hand off exact refs, results and blockers. Keep personal data, production and main outside the assignment.

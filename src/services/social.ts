@@ -55,8 +55,9 @@ type OnlineDatabase = { public: {
   Functions: Record<string, { Args: Record<string, unknown>; Returns: unknown }>
 } }
 let backend: SupabaseClient<OnlineDatabase> | null = null
-const url = import.meta.env.VITE_SUPABASE_URL as string | undefined
-const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined
+const offlinePreview = import.meta.env.VITE_LOCK_IT_WORKTREE === '1'
+const url = offlinePreview ? undefined : import.meta.env.VITE_SUPABASE_URL as string | undefined
+const key = offlinePreview ? undefined : import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined
 if (url?.startsWith('https://') && key) {
   try {
     backend = createClient<OnlineDatabase>(url, key, { auth: { persistSession: false, detectSessionInUrl: false } })
