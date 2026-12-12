@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { AlarmClock, CalendarClock, Check as CheckIcon, Clock3, ListChecks, MessageSquareCheck, Plus, RotateCcw, Sparkles } from 'lucide-react'
 import { useWorkspace } from '../app/workspace'
 import { Button, Empty, ErrorText, Field, Heading, Modal, PanelTitle } from '../components/ui'
@@ -71,7 +71,7 @@ export default function CheckIns() {
     if (await mutate((draft, when) => { opened = openCheck(draft, when, taskId ?? null) })) setParams({ id: opened })
   }
   return <>
-    <Heading title="Check-Ins" description="Record what happened, clarify the outcome, and choose a next action."><Button onClick={() => void start()}><Plus size={17} /> Check in now</Button></Heading>
+    <Heading title="Check-Ins" description="Record what happened, clarify the outcome, and choose a next action."><Link className="button button-quiet" to="/intentions?quick=1">Intention check-in</Link><Button onClick={() => void start()}><Plus size={17} /> Check in now</Button></Heading>
     <div className="content-grid">
       <section className="panel padded-panel">
         <PanelTitle title="Check-in schedule" icon={<CalendarClock size={18} />}><input className="compact-input" aria-label="Check-in date" type="date" value={day} onChange={(event) => setDay(event.target.value || today)} /></PanelTitle>

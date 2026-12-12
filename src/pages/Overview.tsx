@@ -112,6 +112,7 @@ export default function Overview() {
         <Button onClick={() => setTask(true)}><Plus size={18} /> New task</Button>
       </div>
     </div>
+    <IntentOverview compact />
     <div className="dashboard-top">
       <section className="panel score-card">
         <PanelTitle icon={<Target size={17} />} title="Daily score"><span className={'pill ' + (value === null ? 'pill-muted' : 'pill-blue')}>{score?.finalAt ? 'Finalized' : value === null ? 'Unrated' : 'Provisional'}</span></PanelTitle>
@@ -219,3 +220,4 @@ export default function Overview() {
 }
 
 function CrossFocus({ size }: { size?: number }) { return <Timer size={size} /> }
+import { IntentOverview } from '../components/IntentOverview'

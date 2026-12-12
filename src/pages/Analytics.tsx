@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { Activity, BarChart3, CalendarRange, ChevronRight, Flame, ListChecks, Plus, Timer } from 'lucide-react'
 import { useWorkspace } from '../app/workspace'
 import { Button, Empty, Field, Heading, Modal, PanelTitle, number } from '../components/ui'
@@ -71,7 +72,7 @@ export default function Analytics() {
   const weekPattern = windows(heatmap(data, weekStart, weekEnd), currentWeek.scores.length)
 
   return <>
-    <Heading title="Analytics" description="Review commitments, consistency, and the time you put in."><Button tone="secondary" onClick={() => setWeekly(true)}><CalendarRange size={17} /> Weekly review</Button><Button onClick={() => setDebrief(true)}><Plus size={17} /> Daily debrief</Button></Heading>
+    <Heading title="Analytics" description="Review commitments, consistency, and the time you put in."><Link className="button button-quiet" to="/intentions?tab=analytics">Intention analytics</Link><Button tone="secondary" onClick={() => setWeekly(true)}><CalendarRange size={17} /> Weekly review</Button><Button onClick={() => setDebrief(true)}><Plus size={17} /> Daily debrief</Button></Heading>
     <div className="analytics-toolbar"><div className="segment" aria-label="Analytics date range">{Object.keys(ranges).map((key) => <button key={key} aria-pressed={key === range} onClick={() => setRange(key as keyof typeof ranges)}>{key}</button>)}</div>
       {range === 'Custom' && <div className="inline-form"><input aria-label="Start date" type="date" value={from} max={to} onChange={(event) => { if (event.target.value) setFrom(event.target.value) }} /><input aria-label="End date" type="date" min={from} value={to} onChange={(event) => { if (event.target.value) setTo(event.target.value) }} /></div>}</div>
     <section className="stat-strip analytics-stats">

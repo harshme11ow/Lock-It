@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.0
+
+- Added Intentions to the main navigation and Overview. Create, edit, reorder, pin, archive, and restore personal directives, then link them to if–then rules and minimum actions.
+- Added scheduled, local application, and self-reported triggers. The reminder scheduler handles quiet hours, rest days, focus, cooldowns, daily limits, snoozes, expiry, and repeat suppression. Windows adds optional notifications, tray shortcuts, sign-in cues, a compact reminder window, and opt-in foreground executable matching.
+- Added independent reports for awareness, execution, failure reasons, reminder helpfulness, and time to begin. Behavioral reports are separate from accountability scoring.
+- Added morning, midday, evening, and weekly reviews, a tomorrow checklist, and the optional 14-day External Memory journey. Offline rules suggest changes. Ollama can review answers upon request when configured.
+- Added five training categories, 23 editable challenge examples, six training phases, an optional 2027 starter plan, and manual progression, reduction, pause, and recovery controls.
+- Added behavioral analytics with date filters, denominators, trend charts, failure and reminder breakdowns, directive performance, and a training heatmap.
+- Added printable directive cards and checklists, desktop and phone wallpaper PNGs, and copyable iPhone reminder text with manual setup instructions.
+- Added SQLite migration 004, JSON backup support, and optional private HarshyPi Intentions sync with legacy server compatibility and device-local cue settings.
+
 ## 0.3.1
 
 - Open workspace setup on the first Windows launch, with a local-only option and automatic HarshyPi connection when enabled for the workspace owner.

@@ -26,6 +26,7 @@ async function mockDesktop(page: Page, options: { fresh?: boolean; offline?: boo
       isTauri: true,
       __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => undefined },
       __TAURI_INTERNALS__: {
+        metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
         transformCallback: () => 1,
         invoke: async (command: string, args: {
           data?: typeof data; token?: string; body?: { cursor: number; scope: string; operations: {
@@ -54,6 +55,7 @@ async function mockDesktop(page: Page, options: { fresh?: boolean; offline?: boo
             if (!credential && !args.token) throw new Error('Missing device credential.')
             if (!args.body) return device
             const { scope, cursor, operations } = args.body
+            if (scope === 'intentions') throw new Error('Unknown synchronization scope.')
             const receipts = operations.map(({ opId, kind, entity, payload }) => {
               const record = { sequence: ++sequence, revision: 1, scope, kind, entity, payload }
               history.push(record)
@@ -132,4 +134,17 @@ test('first launch can create a workspace just on this computer', async ({ page 
   await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Connect workspace' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Use this computer only' })).toHaveCount(0)
+})
+
+test('a legacy HarshyPi can enroll and keep core sync when private Intentions are selected', async ({ page }) => {
+  await mockDesktop(page)
+  await page.goto('/#/settings')
+  const sync = page.locator('#synchronization')
+  await sync.getByLabel('Device credential').fill('li_' + 'A'.repeat(43))
+  await sync.getByRole('checkbox', { name: 'Intentions, directives, training, and private reviews' }).check()
+  await sync.getByRole('button', { name: 'Preview merge' }).click()
+  await expect(page.getByText('Core synchronization can start now.')).toBeVisible()
+  await page.getByRole('button', { name: 'Back up and connect' }).click()
+  await expect(sync.getByText('HarshyPi needs an update to receive Intentions.')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Synced. Open synchronization settings' })).toBeVisible()
 })

@@ -12,9 +12,11 @@ export const checkInPath = (id: string) => '/check-ins?id=' + encodeURIComponent
 export const recoveryPath = (id: string) => '/check-ins?recovery=' + encodeURIComponent(id)
 
 export function validNotificationPath(path: string) {
-  return /^\/(?:tasks|check-ins|focus|friends|goals|analytics)?$/.test(path)
+  return /^\/(?:tasks|check-ins|focus|friends|goals|analytics|intentions)?$/.test(path)
     || /^\/check-ins\?(?:id|recovery)=[A-Za-z0-9_.~%:!-]{1,600}$/.test(path)
     || /^\/tasks\?edit=[A-Fa-f0-9-]{36}$/.test(path)
+    || /^\/intentions\?event=[A-Fa-f0-9-]{36}$/.test(path)
+    || /^\/intentions\?tab=(?:review|schedule)$/.test(path)
 }
 
 export function nativeBatch(notices: Workspace['notifications'], now: number) {

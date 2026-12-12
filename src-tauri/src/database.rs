@@ -27,6 +27,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/001_workspace.sql"),
     include_str!("../migrations/002_scheduler_coach.sql"),
     include_str!("../migrations/003_pi_sync.sql"),
+    include_str!("../migrations/004_reinforcement.sql"),
 ];
 
 #[derive(Serialize)]
@@ -64,7 +65,7 @@ pub fn read(db: &mut Connection, mode: &str) -> Result<Workspace, String> {
     let tx = db.transaction().map_err(|_| "storage unavailable")?;
     let header = tx
         .query_row(
-            "SELECT revision, version, preferences, sync_account, scheduler_observed_at, coach_observations, pi_sync FROM workspace WHERE mode = ?1",
+            "SELECT revision, version, preferences, sync_account, scheduler_observed_at, coach_observations, pi_sync, reinforcement FROM workspace WHERE mode = ?1",
             [mode],
             |row| {
                 Ok((
@@ -75,12 +76,13 @@ pub fn read(db: &mut Connection, mode: &str) -> Result<Workspace, String> {
                     row.get::<_, Option<String>>(4)?,
                     row.get::<_, String>(5)?,
                     row.get::<_, Option<String>>(6)?,
+                    row.get::<_, Option<String>>(7)?,
                 ))
             },
         )
         .optional()
         .map_err(|_| "could not read workspace")?;
-    let Some((revision, version, preferences, account, observed, memory, sync)) = header else {
+    let Some((revision, version, preferences, account, observed, memory, sync, reinforcement)) = header else {
         return Ok(Workspace {
             revision: 0,
             data: None,
@@ -100,6 +102,10 @@ pub fn read(db: &mut Connection, mode: &str) -> Result<Workspace, String> {
         "version": version, "preferences": prefs, "syncAccount": account,
         "schedulerObservedAt": observed, "coachMemory": memory, "piSync": sync
     });
+    if let Some(reinforcement) = reinforcement {
+        data["reinforcement"] =
+            serde_json::from_str::<Value>(&reinforcement).map_err(|_| "invalid reinforcement data")?;
+    }
     for (collection, _) in COLLECTIONS {
         data[*collection] = json!([]);
     }
@@ -161,6 +167,12 @@ pub fn save(db: &mut Connection, mode: &str, expected: u64, data: Value) -> Resu
         params![pi_sync, mode],
     )
     .map_err(|_| "could not save synchronization state")?;
+    let reinforcement = data.get("reinforcement").map(Value::to_string);
+    tx.execute(
+        "UPDATE workspace SET reinforcement=?1 WHERE mode=?2 AND reinforcement IS NOT ?1",
+        params![reinforcement, mode],
+    )
+    .map_err(|_| "could not save reinforcement data")?;
     for (collection, key) in COLLECTIONS {
         let items = data[*collection]
             .as_array()
@@ -218,6 +230,7 @@ mod tests {
         }
         value["tasks"] = json!([{"id":"first"}]);
         value["piSync"] = json!({"cursor":{"core":4},"outbox":{"tasks:first":{"opId":"queued"}}});
+        value["reinforcement"] = json!({"version":1,"directives":[{"title":"First"}]});
         assert_eq!(save(&mut db, "personal", 0, value.clone()), Ok(1));
         assert_eq!(
             save(&mut db, "personal", 0, value.clone()),
@@ -225,15 +238,50 @@ mod tests {
         );
         value["tasks"] = json!([{"id":"invalid"}, {"id":"invalid"}]);
         value["piSync"] = json!({"cursor":{"core":5},"outbox":{}});
+        value["reinforcement"]["directives"] = json!([]);
         assert!(save(&mut db, "personal", 1, value).is_err());
         let stored = read(&mut db, "personal").unwrap();
         assert_eq!(stored.revision, 1);
         let stored_data = stored.data.unwrap();
         assert_eq!(stored_data["tasks"][0]["id"], "first");
         assert_eq!(stored_data["piSync"]["cursor"]["core"], 4);
+        assert_eq!(stored_data["reinforcement"]["directives"][0]["title"], "First");
         assert_eq!(
             stored_data["piSync"]["outbox"]["tasks:first"]["opId"],
             "queued"
         );
+    }
+
+    #[test]
+    fn migrates_a_version_three_workspace_without_rewriting_records() {
+        let mut suffix = [0u8; 8];
+        getrandom::fill(&mut suffix).unwrap();
+        let path = std::env::temp_dir().join(format!("lock-it-migration-{:x}.sqlite3", u64::from_ne_bytes(suffix)));
+        let result = (|| -> Result<(), Box<dyn std::error::Error>> {
+            let db = Connection::open(&path)?;
+            for migration in &MIGRATIONS[..3] { db.execute_batch(migration)?; }
+            db.pragma_update(None, "user_version", 3)?;
+            db.execute("INSERT INTO workspace(mode,revision,version,preferences,pi_sync) VALUES ('personal',7,1,?1,?2)",
+                params![r#"{"name":"Casey"}"#, r#"{"cursor":{"core":6}}"#])?;
+            db.execute("INSERT INTO workspace_record(mode,collection,id,ordinal,payload) VALUES ('personal','tasks','one',0,?1)",
+                [r#"{"id":"one","title":"Preserve me"}"#])?;
+            drop(db);
+            let mut db = connect(&path)?;
+            let snapshot = read(&mut db, "personal")?;
+            assert_eq!(snapshot.revision, 7);
+            let old = snapshot.data.unwrap();
+            assert_eq!(old["tasks"][0]["title"], "Preserve me");
+            assert_eq!(old["preferences"]["name"], "Casey");
+            assert_eq!(old["piSync"]["cursor"]["core"], 6);
+            assert!(old.get("reinforcement").is_none());
+            let mut updated = old.clone();
+            updated["reinforcement"] = json!({"version": 1, "settings": {"enabled": true}});
+            assert_eq!(save(&mut db, "personal", 7, updated.clone()), Ok(8));
+            assert_eq!(read(&mut db, "personal")?.data.unwrap(), updated);
+            assert!(read(&mut db, "demo")?.data.is_none());
+            Ok(())
+        })();
+        let _ = std::fs::remove_file(path);
+        result.unwrap();
     }
 }

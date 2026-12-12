@@ -1,11 +1,11 @@
 import { z } from 'zod'
 
-export const syncScopes = ['core', 'responses', 'chat', 'memory', 'meal', 'hydration', 'workout', 'sleep', 'wellness'] as const
+export const syncScopes = ['core', 'responses', 'chat', 'memory', 'meal', 'hydration', 'workout', 'sleep', 'wellness', 'intentions'] as const
 export const scopeSchema = z.enum(syncScopes)
 export type SyncScope = z.infer<typeof scopeSchema>
 export const syncKinds = ['profile', 'coordination', 'tasks', 'taskEvents', 'templates', 'plans', 'checks',
   'checkText', 'checkChat', 'taskNotes', 'eventNotes', 'recoveryText', 'responses', 'recovery', 'scoreEvents', 'scoreCorrections', 'sessions',
-  'coachMemory', 'debriefs', 'wellness'] as const
+  'coachMemory', 'debriefs', 'wellness', 'reinforcement'] as const
 export const kindSchema = z.enum(syncKinds)
 export type SyncKind = z.infer<typeof kindSchema>
 const entitySchema = z.string().regex(/^[A-Za-z0-9._:+-]{1,250}$/)
@@ -22,6 +22,7 @@ export const operationSchema = entityRecord.extend({
 export type SyncOperation = z.infer<typeof operationSchema>
 export const identitySchema = z.object({
   schema: z.literal(1), policy: z.literal(1), serverId: z.uuid(), deviceId: z.uuid(), deviceName: z.string().min(1).max(64),
+  intentions: z.boolean().optional(),
 })
 export type SyncIdentity = z.infer<typeof identitySchema>
 export const receiptSchema = z.object({

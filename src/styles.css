@@ -1,5 +1,55 @@
 @import "tailwindcss";
 
+.intent-panel { padding: 20px; display: grid; gap: 14px; min-width: 0; align-content: start; }
+.intent-panel h3 { font-size: .98rem; font-weight: 650; }
+.intent-panel p, .intent-panel output { font-size: .9rem; line-height: 1.45; }
+.intent-panel a:not(.button), .intent-tip a { color: var(--blue); }
+.intent-panel a:not(.button):hover, .intent-tip a:hover { text-decoration: underline; }
+.intent-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 16px; }
+.intent-tabs > a { padding: 8px 12px; border: 1px solid transparent; border-radius: 7px; color: var(--muted); font-size: .87rem; }
+.intent-tabs > a:hover, .intent-tabs > a[aria-current] { color: var(--text); background: #152441; border-color: #233858; }
+.intent-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 16px; align-items: start; }
+.intent-form, .intent-list { display: grid; gap: 13px; min-width: 0; }
+.intent-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 158px), 1fr)); gap: 12px; }
+.intent-form-grid .field, .intent-form > .field { margin: 0; }
+.intent-list > article, .intent-journey > li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; align-items: start; padding: 13px; border: 1px solid var(--border); border-radius: 8px; background: #0c1523; overflow-wrap: anywhere; }
+.intent-list > article > div:first-child, .intent-journey > li > div:first-child { flex: 1 1 215px; }
+.intent-list small, .intent-list p { display: block; color: var(--muted); margin-top: 4px; }
+.intent-list details { margin-top: 5px; }
+.intent-action-history { max-height: 20rem; overflow: auto; margin-top: 10px; }
+.intent-journey { padding: 0; list-style: none; margin: 0; }
+.intent-days { padding: 10px 12px; margin: 0; border: 1px solid var(--border); border-radius: 8px; display: flex; flex-wrap: wrap; gap: 9px 14px; }
+.intent-days legend { padding: 0 5px; color: var(--muted); font-size: .85rem; }
+.intent-tip { display: grid; gap: 7px; padding: 13px; color: var(--text); background: #13233b; border: 1px solid #2a4263; border-radius: 8px; overflow-wrap: anywhere; }
+.intent-tip ul, .intent-panel section ul { padding-left: 20px; margin: 0; }
+.intent-overview { margin-bottom: 16px; }
+.intent-overview-details { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 12px; }
+.intent-overview-details > div { display: flex; flex-direction: column; gap: 3px; overflow-wrap: anywhere; }
+.intent-overview-details small, .intent-overview-details p { color: var(--muted); }
+.intent-pins { list-style: none; padding: 0; margin: 0; display: flex; gap: 6px 12px; flex-wrap: wrap; color: var(--blue); font-size: .87rem; }
+.intent-pins li { overflow-wrap: anywhere; }
+.intent-actions:empty, .intent-form > output:empty { display: none; }
+.intent-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); gap: 10px; }
+.intent-metrics article { border: 1px solid var(--border); border-radius: 8px; padding: 12px; display: grid; gap: 5px; align-content: start; }
+.intent-metrics strong { font-size: 1.5rem; }
+.intent-metrics small { color: var(--muted); }
+.intent-chart { height: 210px; min-width: 0; font-size: .73rem; }
+.intent-legend > span:first-child { color: #a0c0ff; }
+.intent-legend > span:nth-child(2) { color: #80d6ac; }
+.intent-legend > span:last-child { color: #e5bc7f; }
+.intent-table { overflow: auto; }
+.intent-table table { width: 100%; text-align: left; font-size: .86rem; border-collapse: collapse; }
+.intent-table th, .intent-table td { border-bottom: 1px solid var(--border); padding: 7px; }
+.intent-heatmap { display: grid; grid-template-columns: repeat(auto-fill, minmax(16px, 1fr)); gap: 4px; }
+.intent-heatmap span { min-height: 16px; border-radius: 3px; background: #1e2c40; }
+.intent-heatmap [data-level="complete"] { background: #327f64; }
+.intent-heatmap [data-level="recorded"] { background: #446bac; }
+.intent-widget { display: grid; gap: 11px; padding: 18px; overflow-wrap: anywhere; }
+body:has(.intent-widget) { min-width: 250px; }
+.intent-widget h1 { font-size: 1.2rem; }
+.intent-widget small, .intent-widget p { color: var(--muted); }
+.intent-widget button { justify-self: start; }
+
 :root {
   font-family: "Figtree Variable", "Segoe UI", sans-serif;
   color: #f1f4fa;

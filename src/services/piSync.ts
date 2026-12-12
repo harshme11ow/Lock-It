@@ -10,7 +10,7 @@ import { windowsDesktop } from './native'
 export const piAvailable = windowsDesktop
 export const defaultSyncUrl = 'https://harshypi.taildac125.ts.net:8443/lock-it/api/v1'
 type Phase = 'idle' | 'uploading' | 'downloading' | 'synced' | 'offline' | 'unavailable'
-export const usePiConnection = create<{ phase: Phase; error: string; lastSuccess: number }>(() => ({
+export const usePiConnection = create<{ phase: Phase; error: string; lastSuccess: number; intentionsAvailable?: boolean }>(() => ({
   phase: 'idle', error: '', lastSuccess: 0,
 }))
 const update = usePiConnection.setState
@@ -62,6 +62,7 @@ export async function previewEnrollment(input: string, token: string | undefined
   const heads: Record<string, RemoteRecord> = {}
   const cursor: PiSyncState['cursor'] = {}
   for (const scope of selectedScopes(options)) {
+    if (scope === 'intentions' && !identity.intentions) continue
     for (let count = 0; ; count++) {
       if (count >= 1000) throw new Error('The preview reached the maximum workspace history size.')
       const last = cursor[scope] ?? 0
@@ -252,6 +253,15 @@ export function syncPiNow(manual = true) {
         return current?.deviceId === connection.deviceId && current.serverId === connection.serverId ? current : null
       }
       for (const scope of selectedScopes(connection)) {
+        if (scope === 'intentions') {
+          const identity = await testPiConnection(connection.url)
+          if (!sameConnection()) return
+          if (identity.serverId !== connection.serverId || identity.deviceId !== connection.deviceId) {
+            throw new Error('This is a different HarshyPi workspace. Check the server before reconnecting.')
+          }
+          update({ intentionsAvailable: identity.intentions === true })
+          if (!identity.intentions) continue
+        }
         let page = 0
         for (; page < maximumPages; page++) {
           const state = sameConnection()

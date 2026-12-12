@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { emptyReinforcement, reinforcementSchema } from './reinforcementModel'
 import { piStateSchema } from './piState'
 
 export const categories = ['Academics', 'Career', 'Personal projects', 'Work', 'Fitness', 'Household', 'Relationships', 'Personal development'] as const
@@ -138,6 +139,7 @@ export const workspaceSchema = z.object({
   schedulerObservedAt: timestamp.nullable().default(null),
   coachMemory: z.array(coachObservationSchema).max(100).default([]),
   piSync: piStateSchema.nullable().default(null),
+  reinforcement: reinforcementSchema,
 })
 export type Workspace = z.infer<typeof workspaceSchema>
 export type Preferences = z.infer<typeof preferencesSchema>
@@ -181,7 +183,7 @@ export const emptyWorkspace = (): Workspace => ({
   version: 1, preferences: null, tasks: [], taskEvents: [], templates: [], plans: [], checks: [],
   responses: [], recovery: [], scores: [], scoreEvents: [], scoreCorrections: [], sessions: [], wellness: [],
   notifications: [], debriefs: [], sync: [], conflicts: [], syncAccount: null,
-  goalOutbox: [], schedulerObservedAt: null, coachMemory: [], piSync: null,
+  goalOutbox: [], schedulerObservedAt: null, coachMemory: [], piSync: null, reinforcement: emptyReinforcement(),
 })
 export const blankTask = (day: string, scored: boolean): TaskInput => ({
   day, scored, title: '', description: '', criteria: '', category: categories[0], priority: 'Normal',

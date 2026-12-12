@@ -30,6 +30,7 @@ use tokio::sync::oneshot;
 struct DesktopState {
     tray: AtomicBool,
     requests: Mutex<HashMap<String, oneshot::Sender<()>>>,
+    intention_panel: Mutex<Value>,
 }
 
 const QUICK_ADD: &str = "Control+Alt+Shift+L";
@@ -273,10 +274,11 @@ fn valid_notification_path(path: &str) -> bool {
     if matches!(
         path,
         "/" | "/tasks" | "/check-ins" | "/focus" | "/friends" | "/goals" | "/analytics"
+        | "/intentions" | "/intentions?tab=review" | "/intentions?tab=schedule"
     ) {
         return true;
     }
-    if let Some(id) = path.strip_prefix("/tasks?edit=") {
+    if let Some(id) = path.strip_prefix("/tasks?edit=").or_else(|| path.strip_prefix("/intentions?event=")) {
         return id.len() == 36
             && id
                 .bytes()
@@ -293,6 +295,89 @@ fn valid_notification_path(path: &str) -> bool {
                         .all(|b| b.is_ascii_alphanumeric() || b"_.~%:!-".contains(&b))
             })
         })
+}
+
+#[tauri::command]
+fn windows_login_launch() -> bool {
+    cfg!(windows) && std::env::args().any(|argument| argument == "--windows-login")
+}
+
+#[tauri::command]
+fn foreground_executable() -> Option<String> {
+    #[cfg(windows)]
+    unsafe {
+        use windows::{core::PWSTR, Win32::{Foundation::CloseHandle,
+            System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION},
+            UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId}}};
+        let window = GetForegroundWindow();
+        if window.is_invalid() { return None; }
+        let mut process = 0;
+        GetWindowThreadProcessId(window, Some(&mut process));
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process).ok()?;
+        let mut path = [0u16; 1024];
+        let mut size = path.len() as u32;
+        let result = QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut size);
+        let _ = CloseHandle(handle);
+        result.ok()?;
+        let path = String::from_utf16_lossy(&path[..size as usize]);
+        return std::path::Path::new(&path).file_name()?.to_str().map(str::to_ascii_lowercase);
+    }
+    #[cfg(not(windows))]
+    None
+}
+
+#[tauri::command]
+fn set_intention_tray(app: AppHandle, enabled: bool, summary: String) -> Result<(), String> {
+    if summary.len() > 120 { return Err("Tray summary is too long".into()); }
+    let update = || -> tauri::Result<()> {
+        let Some(tray) = app.tray_by_id("lock-it") else { return Ok(()); };
+        let open = MenuItem::with_id(&app, "open", "Open Lock It", true, None::<&str>)?;
+        let exit = MenuItem::with_id(&app, "exit", "Quit Lock It", true, None::<&str>)?;
+        let menu = Menu::with_items(&app, &[&open])?;
+        if enabled {
+            let summary = MenuItem::with_id(&app, "ire-summary", summary, false, None::<&str>)?;
+            menu.append(&summary)?;
+            for (id, title) in [("ire-directives", "View active directives"), ("ire-next", "Next intention"),
+                ("ire-quick", "Quick intention check-in"), ("ire-focus", "Begin focus session"),
+                ("ire-review", "Open daily review"), ("ire-pause", "Pause reminders for one hour"),
+                ("ire-quiet", "Toggle quiet mode")] {
+                let item = MenuItem::with_id(&app, id, title, true, None::<&str>)?;
+                menu.append(&item)?;
+            }
+        }
+        menu.append(&exit)?;
+        tray.set_menu(Some(menu))
+    };
+    update().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn set_intention_panel(state: State<'_, DesktopState>, snapshot: Value) -> Result<(), String> {
+    if snapshot.to_string().len() > 2000 { return Err("Reminder summary is too long".into()); }
+    *state.intention_panel.lock().map_err(|_| "Reminder window is unavailable")? = snapshot;
+    Ok(())
+}
+
+#[tauri::command]
+fn get_intention_panel(state: State<'_, DesktopState>) -> Result<Value, String> {
+    let snapshot = state.intention_panel.lock().map_err(|_| "Reminder window is unavailable")?;
+    Ok(snapshot.clone())
+}
+
+#[tauri::command]
+async fn open_intention_panel(app: AppHandle) -> Result<(), String> {
+    if let Some(panel) = app.get_webview_window("intentions-panel") {
+        let _ = panel.show();
+        return panel.set_focus().map_err(|error| error.to_string());
+    }
+    tauri::WebviewWindowBuilder::new(&app, "intentions-panel", tauri::WebviewUrl::App("index.html".into()))
+        .title("Lock It · Intentions").inner_size(330.0, 240.0).min_inner_size(280.0, 210.0)
+        .always_on_top(true).build().map(|_| ()).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn open_intentions_main(app: AppHandle) {
+    open_route(&app, "/intentions?quick=1".into());
 }
 
 #[tauri::command]
@@ -350,7 +435,7 @@ fn main() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-            None,
+            Some(vec!["--windows-login"]),
         ))
         .manage(DesktopState::default())
         .setup(|app| {
@@ -364,6 +449,14 @@ fn main() {
                 .on_menu_event(|app, event| match event.id().as_ref() {
                     "open" => show_main(app),
                     "exit" => app.exit(0),
+                    "ire-directives" => open_route(app, "/intentions?tab=directives".into()),
+                    "ire-next" => open_route(app, "/intentions".into()),
+                    "ire-quick" => open_route(app, "/intentions?quick=1".into()),
+                    "ire-focus" => open_route(app, "/focus".into()),
+                    "ire-review" => open_route(app, "/intentions?tab=review".into()),
+                    "ire-pause" | "ire-quiet" => {
+                        let _ = app.emit_to("main", "lock-it-intention-tray", event.id().as_ref());
+                    }
                     _ => (),
                 })
                 .on_tray_icon_event(|tray, event| {
@@ -394,7 +487,7 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if !window.state::<DesktopState>().tray.load(Ordering::Acquire) {
+            if window.label() != "main" || !window.state::<DesktopState>().tray.load(Ordering::Acquire) {
                 return;
             }
             match event {
@@ -430,6 +523,13 @@ fn main() {
             set_minimize_to_tray,
             set_quick_add,
             desktop_status,
+            windows_login_launch,
+            foreground_executable,
+            set_intention_tray,
+            set_intention_panel,
+            get_intention_panel,
+            open_intention_panel,
+            open_intentions_main,
             quit_lock_it,
             ollama_request,
             cancel_ollama,

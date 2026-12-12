@@ -262,7 +262,7 @@ export default function Settings() {
       <section className="panel padded-panel form-stack"><PanelTitle title="Desktop diagnostics" icon={<HardDrive size={17} />} />
         <dl className="diagnostics-grid">
           <div><dt>Workspace storage</dt><dd>{desktop ? 'SQLite' : 'IndexedDB preview'}</dd></div>
-          <div><dt>Version</dt><dd>{native?.version ?? '0.3.1'}</dd></div>
+          <div><dt>Version</dt><dd>{native?.version ?? '0.4.0'}</dd></div>
           <div><dt>Scheduler last saved</dt><dd>{data.schedulerObservedAt ? new Date(data.schedulerObservedAt).toLocaleString() : '—'}</dd></div>
           {desktop && <><div><dt>Tray behavior</dt><dd>{native?.tray ? 'Keep running in tray' : 'Close to quit'}</dd></div>
             <div><dt>System notification permission</dt><dd>{native?.notificationPermission === 'not-requested' ? 'No toast sent yet' : native?.notificationPermission ?? 'unavailable'}{native?.notificationError ? ' · ' + native.notificationError : ''}</dd></div>
