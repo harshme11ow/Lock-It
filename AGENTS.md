@@ -1,6 +1,6 @@
 # Lock It development
 
-Read [PROJECT_STATE.md](docs/PROJECT_STATE.md) for the current release and verification status. Update it after significant milestones or deployments. Read [architecture](docs/ARCHITECTURE.md), [contracts](docs/CONTRACTS.md), and the assigned [workstream](docs/workstreams/) before editing.
+Use [PROJECT_STATE.md](docs/PROJECT_STATE.md) as the authoritative product and engineering status record. Update it after significant changes, acceptance checks, releases or deployments. Record the date, checked commit, repository version, latest compiled installer, installed version, GitHub state, backend version or protocol evidence, feature classification, outstanding issues and next milestones. Identify the environment for each test and keep historical measurements distinct from live observations. Read [architecture](docs/ARCHITECTURE.md), [contracts](docs/CONTRACTS.md), and the assigned [workstream](docs/workstreams/) before editing.
 
 - Follow the [worktree workflow and ownership matrix](docs/MULTI_AGENT_WORKFLOW.md). Verify the working directory, branch and Git status before edits. Use only the assigned branch and worktree.
 - Route shared-contract changes through the named owner and Integration. Include affected callers, compatibility, migration and test details in the handoff.
