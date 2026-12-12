@@ -186,7 +186,7 @@ export function App() {
                 <Route path="/tasks" element={<Tasks />} />
                 <Route path="/check-ins" element={<CheckIns />} />
                 <Route path="/intentions" element={<Intentions />} />
-                <Route path="/analytics" element={<Analytics />} />
+                 <Route path="/analytics" element={<Analytics />} />
                 <Route path="/focus" element={<Focus />} />
                 <Route path="/wellness" element={<Wellness />} />
                 <Route path="/settings" element={<Settings />} />
