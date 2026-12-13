@@ -1,5 +1,7 @@
 # Assignment · AI Accountability Engineer
 
+0.4.0 already has persistent chat, bounded context, advisory Ollama, recovery prompts, optional structured memory and deterministic fallback. First improve synthetic coverage for clarification and recovery edge cases or measure real installed model performance. Reuse the current chat and recovery flows. Hand persisted transcript, scoring or store proposals to Integration before implementation.
+
 Work in the `ai` worktree on `workstream/ai-accountability`. Verify the branch, root, and status before editing. Read [AGENTS](../../AGENTS.md), [contracts](../CONTRACTS.md), [workflow](../MULTI_AGENT_WORKFLOW.md), [project state](../PROJECT_STATE.md) and [AI engine](../AI_ENGINE.md). Your objective is to improve context-aware checking and recovery recommendations while preserving deterministic scoring and offline fallback.
 
 - Own `src/services/ai.ts`, `src/domain/checkInCoach.ts`, `checkInConversation.ts`, `coachContext.ts`, `src/components/CheckInChat.tsx`, the benchmark runner, and conversation tests. Coordinate the AI cases in mixed storage tests with Integration.

@@ -1,5 +1,7 @@
 # Assignment · Integration and Quality Assurance Engineer
 
+0.4.0 application code is pinned at `83c108b`. Verify the published source against [release consolidation](../RELEASE_0.4.0.md). Own shared schema, scoring, migrations and stores exclusively. Review AI, Sync and Analytics changes against the established behavior and gate edits to shared contracts in a separate prerequisite commit.
+
 Work in `integration` on `integration/multi-agent`. Verify branch, root and status. Read [AGENTS](../../AGENTS.md), [contracts](../CONTRACTS.md), [workflow](../MULTI_AGENT_WORKFLOW.md), [project state](../PROJECT_STATE.md), and [desktop acceptance](../DESKTOP_ACCEPTANCE.md). Your objective is a reviewed, reproducible release after cross-feature testing.
 
 - Own shared models, scheduling/scoring/check-in lifecycle, stores, navigation, manifests, lockfiles, Tauri configuration, local migration sequence, Supabase migrations, shared tests and QA IDs. Review feature handoffs and coordinate shared changes with affected owners before editing. Preserve exact score and sync invariants, accessible behavior, and private data separation.

@@ -2,7 +2,9 @@
 
 ## Local layout
 
-The original checkout remains on main with the original uncommitted release work. All four worktrees are under the original checkout’s ignored `.lock-it-tools/worktrees/` directory. `baseline/v0.4.0` fixes the verified source snapshot. The integration setup commit is the common starting point for the feature branches. Worktrees use independent files, install directories, frontend build outputs, test artifacts and Cargo target directories.
+Consolidation reconciled published application commit `83c108b` into Integration. The historical audit and local-only worktree launcher are retained. Start feature implementation from the reviewed common Integration tip. [Release provenance and gates](RELEASE_0.4.0.md)
+
+The original checkout is clean on the published 0.4.0 application commit. All four worktrees are under the original checkout’s ignored `.lock-it-tools/worktrees/` directory. `baseline/v0.4.0` retains the pre-publication snapshot. The reviewed Integration consolidation commit is the common starting point for feature work. Worktrees use independent files, install directories, frontend build outputs, test artifacts and Cargo target directories.
 
 | Assignment | Folder | Local branch | Vite / Playwright | Windows development app ID suffix |
 | --- | --- | --- | --- | --- |
@@ -43,9 +45,9 @@ Run each command separately. Web and Desktop share the worktree’s dev port, so
 
 ## Integration and handoff
 
-1. Each agent verifies its checkout and commits focused work to its own branch. Record the commit, contract impact, tests and blockers in the workstream handoff or review. Leave shared changes pending until the owner agrees.
+1. Each agent verifies its checkout, reads the release baseline and contracts, and commits focused work to its own branch. Record the commit, contract impact, tests and blockers. Integration exclusively edits shared domain shapes, scoring, migrations and application stores.
 2. Integration reviews the proposed diff and runs the affected checks. For a shared change, land the smallest backward-compatible prerequisite on Integration first. Each affected agent brings that prerequisite into its own branch with a normal merge and retests.
-3. For a typical independent batch, integrate Sync, then AI, then Analytics. Acquire owner review first, merge one branch at a time with `git merge --no-ff <reviewed-branch>`, then run typecheck/lint, unit tests and affected browser flows before the next merge. If checks fail, resolve on Integration with the owner. The baseline tag stays available in a separate QA worktree for comparison and recovery.
+3. For a typical independent batch, integrate Sync, then AI, then Analytics. Acquire owner review first, merge one branch at a time with `git merge --no-ff <reviewed-branch>`, then run typecheck/lint, unit tests and affected browser flows before the next merge. If checks fail, resolve on Integration with the owner. The baseline tag stays available for comparison and isolated QA exports.
 4. Validate the combined work with the full regression suite, native Rust/QA and reproducible packaging. Record results and version provenance in project state. The user authorizes any main merge, GitHub push or external deployment. Never merge into a dirty main checkout.
 
 ## Parallel boundary

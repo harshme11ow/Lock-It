@@ -1,5 +1,7 @@
 # Assignment · Analytics and User Experience Engineer
 
+0.4.0 already has score charts, recovery and focus indicators, behavioral filters, outcome and coverage rates, and training heatmaps. First improve the existing timeline and empty/unknown-state presentation against synthetic data. Reuse domain output and accessible chart descriptions. Integration owns any new domain shape, scoring rule or persisted state.
+
 Work in the `analytics` worktree on `workstream/analytics-ux`. Verify branch, root and status. Read [AGENTS](../../AGENTS.md), [contracts](../CONTRACTS.md), [workflow](../MULTI_AGENT_WORKFLOW.md), [project state](../PROJECT_STATE.md), and [scoring](../SCORING.md). Your objective is to make progress and recovery visible without changing existing policy or persisted records.
 
 - Own Overview and Analytics screens, `src/domain/analytics.ts`, `IntentAnalytics.tsx`, `IntentOverview.tsx`, and new focused analytics tests/styles. Work on useful timelines, recovery follow-through, score-event visualization, empty and unknown states, responsiveness and accessible keyboard operation.

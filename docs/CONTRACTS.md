@@ -1,5 +1,7 @@
 # Shared contracts
 
+The 0.4.0 application baseline is published source `83c108bd46dcd6306d92c26daf68c63616fbd43e`. Integration is the exclusive editor of shared persisted domain types, scoring invariants, database migration sequences, and application stores. Feature agents propose changes with affected callers, compatibility, migration strategy and tests. Integration lands the prerequisite before dependent implementation. Feature branches bring in that commit and retest their contract consumers.
+
 | Contract | Boundary and invariants | Owner |
 | --- | --- | --- |
 | Workspace and storage | `Workspace`, `Preferences`, `Task`, `Plan`, `Check`, `Answers` in `src/domain/model.ts`. `WorkspaceRepository` in `src/services/database.ts` loads/saves revisions. Serialize mutation, persist atomically, separate demo and personal stores, and validate old JSON backups. | Integration |

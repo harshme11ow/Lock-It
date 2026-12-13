@@ -1,0 +1,6 @@
+{
+  "productName": "Lock It 040 Upgrade QA",
+  "mainBinaryName": "lock-it-040-upgrade-qa",
+  "identifier": "com.lockit.accountability.qa.rc040upgrade",
+  "build": { "beforeBuildCommand": "" }
+}

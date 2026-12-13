@@ -133,11 +133,12 @@ describe('local synchronization transaction', () => {
 })
 
 const python = process.env.LOCK_IT_TEST_PYTHON
+const syncServer = process.env.LOCK_IT_TEST_PI_SERVER || 'sync-server/server.py'
 interface Credential { deviceId: string; token: string }
 test.skipIf(!python)('two independent clients converge through the real sync API after offline edits and a server restart', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'lock-it-sync-test-'))
   const db = join(directory, 'sync.sqlite3')
-  const args = ['-IB', 'sync-server/server.py', '--db', db]
+  const args = ['-IB', syncServer, '--db', db]
   const enroll = (name: string) => JSON.parse(execFileSync(python!, [...args, 'enroll', name], { encoding: 'utf8' })) as Credential
   let process: ChildProcessWithoutNullStreams | undefined
   let target = ''

@@ -1,5 +1,7 @@
 # Assignment · HarshyPi Synchronization Engineer
 
+0.4.0 already has the durable core outbox, opt-in Intentions projection and capability negotiation. Core convergence against a disposable pinned 0.3.1 server passed. Extend acceptance to restore-behind-cursor behavior, interrupted batches and cross-device reminder ownership. Keep the deployed core service unchanged pending authorized rollout. Use Integration for persisted domain, migrations and store changes.
+
 Work in the `sync` worktree on `workstream/harshypi-sync`. Verify branch, root and status. Read [AGENTS](../../AGENTS.md), [contracts](../CONTRACTS.md), [workflow](../MULTI_AGENT_WORKFLOW.md), [project state](../PROJECT_STATE.md), [sync protocol](../SYNC_ARCHITECTURE.md), and [deployment runbook](../HOMELAB_DEPLOYMENT.md). Your objective is safe and measurable local-first replication with an independently testable Pi service.
 
 - Own `src/domain/piState.ts`, `piSync.ts`, `src/services/piSync.ts`, `PiSyncSettings.tsx`, native `pi_sync.rs`, `sync-server/`, `deploy/harshypi/`, schema generation, and Pi-specific tests. Coordinate workspace transactional changes, SQLite migration order, native registration and Supabase contracts with Integration.

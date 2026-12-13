@@ -8,6 +8,8 @@
 
 ## Next milestones
 
-1. **Release acceptance.** Verify isolated Windows fresh and upgrade paths, sleep/wake, actual sign-in, toast activation and foreground consent. Attach a commit, test outputs, version and digest to the release candidate. Obtain approval before pushing or publishing.
+The application scope below builds on the 0.4.0 implementation at `83c108b`. Read [release consolidation](RELEASE_0.4.0.md) for completed release tests and remaining gates.
+
+1. **Complete manual release acceptance.** The pinned installer and isolated fresh and upgrade paths passed. Verify actual Windows sleep/wake, sign-in, toast activation and foreground consent. Use the recorded commit, results, and artifact digest for publication review. Obtain approval before pushing a release tag or publishing.
 2. **Two-device sync.** In parallel with desktop QA, test legacy capability, outbox retry, recovery and conflicts locally. Then use two isolated Windows clients with a staged service to verify consistent plans, scores and preferred reminders. Audit HarshyPi service health and capacity before any approved deployment.
 3. **Coaching and analytics.** Develop deterministic evaluation fixtures and synthetic Ollama benchmarks alongside read-only timeline and recovery presentation. Integrate only after shared model, migration or scoring decisions have landed. Hosted Supabase two-account acceptance and native iOS remain separate milestones.
