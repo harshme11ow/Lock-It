@@ -151,7 +151,7 @@ $history = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifi
   assert.equal(code, 0, 'The QA app must exit cleanly.')
   const stored = inspect()
   assert.equal(stored.integrity, 'ok')
-  assert.equal(stored.schema, phase === 'seed' ? 3 : 4)
+  assert.equal(stored.schema, phase === 'seed' ? baseSchema : 4)
   console.log('PASS ' + phase + ' phase with verified SQLite integrity and native clean shutdown.')
 } finally {
   if (child.exitCode === null) child.kill()
