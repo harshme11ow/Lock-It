@@ -170,6 +170,8 @@ export function CheckInChat({ check, close, recover }: { check: Check; close: ()
           <Button type="submit" aria-label="Send reply" disabled={pending || !draftReply.trim()}><Send size={17} /></Button>
         </div>
         {chat.prompt === 'when' && <p className="muted">For example, “in 30 minutes” or “tomorrow at 9 am”.</p>}
+        {chat.prompt === 'detail' && chat.answers.outcome !== 'Missed' && <p className="muted">Include a result in the same reply with “; result: …”.</p>}
+        {chat.prompt === 'next' && chat.answers.outcome !== 'Completed' && <p className="muted">Include a start time in the same reply with “; start: in 30 minutes”.</p>}
         {(repliesSent || canExplainReply(check, chat)) && <div className="button-row coach-chat-actions">
           {canExplainReply(check, chat) && <Button tone="quiet" disabled={pending} onClick={() => void edit(false)}>Explain my answer</Button>}
           {repliesSent && <Button tone="quiet" disabled={pending} onClick={() => void edit(true)}>{check.status === 'submitted' ? 'Cancel correction' : 'Start over'}</Button>}

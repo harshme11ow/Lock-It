@@ -1,6 +1,7 @@
 import { addDays, atLocal, formatDay, formatTime, localDay } from './calendar'
 import { saveResponse } from './checkins'
-import { evaluateRules, responseQuestions } from './checkInCoach'
+import { evaluateRules, recoveryGuidance, responseQuestions } from './checkInCoach'
+import { coachContext } from './coachContext'
 import { dayKey, instant, iso, outcomes, type Answers, type Check, type CheckInChatState, type Preferences, type Workspace } from './model'
 
 type Prompt = CheckInChatState['prompt']
@@ -25,6 +26,47 @@ function ask(chat: CheckInChatState, prompt: Prompt, text: string) {
 function question(field: Reflection, outcome: Answers['outcome']) {
   if (field === 'result' && outcome === 'Completed') return 'What outcome did you achieve?'
   return responseQuestions[outcome][reflectionFields.indexOf(field)]
+}
+
+function contextualQuestion(data: Workspace, check: Check, chat: CheckInChatState, field: Reflection) {
+  const { commitment, previousCheckIns, recoveries, completedRecoveries } = coachContext(data, check)
+  const outcome = chat.answers.outcome
+  const criteria = commitment?.criteria.trim().slice(0, 150)
+  if (field === 'detail' && commitment?.title && !['Missed', 'Rescheduled'].includes(outcome)) {
+    return previousCheckIns?.length
+      ? 'What progress have you made on “' + commitment.title + '” since your last check-in?'
+      : 'Which part of “' + commitment.title + '” did you work on?'
+  }
+  if (field === 'result' && criteria && ['Completed', 'Partial', 'In progress'].includes(outcome)) {
+    return 'Your completion criterion is “' + criteria + '”. What met it, or what remains?'
+  }
+  if (field === 'next' && ['Missed', 'Partial', 'Rescheduled'].includes(outcome)) {
+    const active = recoveries[0]
+    if (active) return 'Given the existing recovery action “' + active.action + '”, what smaller step can you take without duplicating it?'
+    if (completedRecoveries?.length) return 'What small step helped you recover last time that you could use again?'
+    if (commitment?.deadline) return 'What small step can you finish before the deadline, or what can you do next if it has passed?'
+    if (commitment && outcome === 'Partial') return 'Which remaining piece of “' + commitment.title + '” can you take on next?'
+    if (commitment) return 'What is the smallest action you can take on “' + commitment.title + '” given the obstacle you reported?'
+  }
+  return question(field, outcome)
+}
+
+// A labeled result is distinct from the progress or obstacle already reported.
+function captureDetail(chat: CheckInChatState, text: string) {
+  const result = /^(.+?)[;\n]\s*(?:result|remaining)\s*:\s*(.+)$/is.exec(text)
+  chat.answers.detail = result?.[1].trim() ?? text
+  if (result) chat.answers.result = result[2].trim()
+}
+
+function clarificationQuestion(data: Workspace, check: Check, chat: CheckInChatState, field: Reflection) {
+  const initial = 'Could you clarify? ' + contextualQuestion(data, check, chat, field)
+  // The current prompt precedes the reply just appended to the transcript.
+  if (chat.messages.at(-2)?.text !== initial) return initial
+  if (field === 'next') return 'Name one thing you could do and what you would work on, such as “draft the first paragraph”.'
+  if (field === 'detail' && ['Missed', 'Rescheduled'].includes(chat.answers.outcome)) {
+    return 'What happened that changed your plan, and how did it affect the work?'
+  }
+  return 'Give one observable detail, such as a step you completed, something still missing, or a result you verified.'
 }
 
 export function checkInChat(check: Check, preferences: Preferences): CheckInChatState {
@@ -116,16 +158,22 @@ function finish(data: Workspace, check: Check, chat: CheckInChatState, now: numb
   saveResponse(data, check.id, chat.answers, null, now, { markTask: markTask && Boolean(task), correction: chat.correction })
   delete chat.correctionStartedAt
   const feedback = evaluateRules(chat.answers, data.preferences!)
-  ask(chat, 'finished', feedback.assessment === 'sufficient' ? feedback.feedback : 'I recorded your update and explanation.')
+  const recovery = ['Missed', 'Partial', 'Rescheduled'].includes(chat.answers.outcome)
+  const suggestion = recovery && feedback.assessment === 'sufficient' && !data.recovery.some((entry) => entry.checkId === check.id)
+    ? ' ' + recoveryGuidance(chat.answers.detail) + ' Open Plan recovery to review your action and start time.'
+    : ''
+  ask(chat, 'finished', feedback.assessment === 'sufficient' ? feedback.feedback + suggestion : 'I recorded your update and explanation.')
 }
 
 function afterReflection(data: Workspace, check: Check, chat: CheckInChatState, field: Reflection, now: number) {
-  const nextField = reflectionFields[reflectionFields.indexOf(field) + 1]
+  const dimensions = evaluateRules(chat.answers, data.preferences!).dimensions
+  const valid = { detail: dimensions.specificity, result: dimensions.concreteOutcome, next: dimensions.actionableNextStep }
+  const nextField = reflectionFields.slice(reflectionFields.indexOf(field) + 1).find((candidate) => !valid[candidate])
   if (nextField) {
-    ask(chat, nextField, question(nextField, chat.answers.outcome))
-  } else if (chat.answers.outcome !== 'Completed') {
+    ask(chat, nextField, contextualQuestion(data, check, chat, nextField))
+  } else if (chat.answers.outcome !== 'Completed' && !chat.answers.when) {
     ask(chat, 'when', timeQuestion)
-  } else if (data.tasks.some((entry) => entry.id === check.taskId && !entry.deletedAt && entry.status !== 'Completed')) {
+  } else if (chat.answers.outcome === 'Completed' && data.tasks.some((entry) => entry.id === check.taskId && !entry.deletedAt && entry.status !== 'Completed')) {
     ask(chat, 'task', 'Should I mark this task complete in My Tasks?')
   } else {
     finish(data, check, chat, now)
@@ -176,19 +224,21 @@ export function replyToCheckIn(data: Workspace, checkId: string, text: string, n
 
   switch (chat.prompt) {
     case 'outcome': {
-      const outcome = readOutcome(reply)
+      const labeled = /^([^.:,\n]+)[.:,]\s+(.+)$/s.exec(reply)
+      const labeledOutcome = labeled ? readOutcome(labeled[1]) : null
+      const outcome = labeledOutcome ?? readOutcome(reply)
       if (!outcome) {
         ask(chat, 'outcome', outcomeHints)
         break
       }
       chat.answers = { ...blankAnswers(), outcome }
-      const detail = /^(?:completed|finished|done|partial|missed|rescheduled|in progress)[.:,]\s+(.+)$/is.exec(reply)?.[1]
-      if (detail) chat.answers.detail = detail
+      const detail = labeledOutcome ? labeled?.[2] : undefined
+      if (detail) captureDetail(chat, detail)
       if (detail && evaluateRules(chat.answers, preferences).dimensions.specificity) {
         afterReflection(data, check, chat, 'detail', now)
       } else {
         chat.answers.detail = ''
-        ask(chat, 'detail', question('detail', outcome))
+        ask(chat, 'detail', contextualQuestion(data, check, chat, 'detail'))
       }
       break
     }
@@ -196,12 +246,17 @@ export function replyToCheckIn(data: Workspace, checkId: string, text: string, n
     case 'result':
     case 'next': {
       const field = chat.prompt
-      chat.answers[field] = reply
+      // Only reuse explicitly labeled information. Avoid inferring a commitment from a casual time reference.
+      const start = field === 'next' && chat.answers.outcome !== 'Completed'
+        ? /^(.+?)[;\n]\s*start\s*:\s*(.+)$/is.exec(reply) : null
+      if (field === 'detail') captureDetail(chat, reply)
+      else chat.answers[field] = start?.[1].trim() ?? reply
+      if (start) chat.answers.when = parseCheckInTime(start[2], now, preferences.zone) ?? ''
       const dimensions = evaluateRules(chat.answers, preferences).dimensions
       const valid = field === 'detail' ? dimensions.specificity
         : field === 'result' ? dimensions.concreteOutcome : dimensions.actionableNextStep
       if (valid) afterReflection(data, check, chat, field, now)
-      else clarify(check, chat, field, 'Could you clarify? ' + question(field, chat.answers.outcome), now)
+      else clarify(check, chat, field, clarificationQuestion(data, check, chat, field), now)
       break
     }
     case 'when': {
