@@ -7,10 +7,11 @@ import { join } from 'node:path'
 import { describe, expect, test } from 'vitest'
 import { confirmRecovery, saveResponse } from '../domain/checkins'
 import { blankTask, defaultPreferences, emptyWorkspace, iso, newId, type Workspace } from '../domain/model'
-import { applyExchange, captureSyncChanges, enrollWorkspace, preserveEditedSetupProfile, previewCounts, projectWorkspace,
-  recordKey, resolveSyncConflict } from '../domain/piSync'
-import { exchangeSchema, identitySchema, type RemoteRecord, type SyncIdentity, type SyncScope } from '../domain/piState'
+import { applyExchange, captureSyncChanges, changeSyncOptions, enrollWorkspace, preferReminders,
+  preserveEditedSetupProfile, previewCounts, projectWorkspace, recordKey, resolveSyncConflict, selectedScopes } from '../domain/piSync'
+import { exchangeSchema, identitySchema, type RemoteRecord, type SyncIdentity, type SyncOptions, type SyncScope } from '../domain/piState'
 import { checkInPath } from '../domain/notifications'
+import { blankDirective, blankIntention, canSendDesktopCue, openOpportunity, recordOpportunity } from '../domain/reinforcement'
 import { makeCheck } from '../domain/scheduling'
 import { checkPenaltyId, recordScores } from '../domain/scoring'
 import { expandRecurring, planDay, saveTask, updateTask } from '../domain/tasks'
@@ -21,7 +22,8 @@ const morning = Date.parse(day + 'T08:00:00Z')
 const midday = Date.parse(day + 'T12:00:00Z')
 const afternoon = Date.parse(day + 'T14:45:00Z')
 const url = 'https://pi.example.ts.net/lock-it/api/v1'
-const options = { scopes: [] as [], interval: 45 }
+const options: SyncOptions = { scopes: [], interval: 45 }
+const intentionOptions: SyncOptions = { ...options, scopes: ['intentions'] }
 const identity = (serverId = newId()): SyncIdentity => ({
   schema: 1, policy: 1, serverId, deviceId: newId(), deviceName: 'Test computer',
 })
@@ -133,17 +135,28 @@ describe('local synchronization transaction', () => {
 })
 
 const python = process.env.LOCK_IT_TEST_PYTHON
-const syncServer = process.env.LOCK_IT_TEST_PI_SERVER || 'sync-server/server.py'
+const legacyServer = process.env.LOCK_IT_TEST_PI_SERVER
+const currentServer = 'sync-server/server.py'
 interface Credential { deviceId: string; token: string }
-test.skipIf(!python)('two independent clients converge through the real sync API after offline edits and a server restart', async () => {
+const servers = [
+  { label: 'current service', script: currentServer, intentions: true },
+  { label: 'pinned legacy service', script: legacyServer, intentions: false },
+]
+for (const { label, script, intentions } of servers) {
+  test.skipIf(!python || !script)(`two independent clients converge after offline edits and a restart on the ${label}`, async () => {
+    await verifyTwoClients(script!, intentions)
+  }, 25_000)
+}
+
+async function verifyTwoClients(syncServer: string, intentions: boolean) {
   const directory = mkdtempSync(join(tmpdir(), 'lock-it-sync-test-'))
   const db = join(directory, 'sync.sqlite3')
-  const args = ['-IB', syncServer, '--db', db]
-  const enroll = (name: string) => JSON.parse(execFileSync(python!, [...args, 'enroll', name], { encoding: 'utf8' })) as Credential
+  const args = (script = syncServer) => ['-IB', script, '--db', db]
+  const enroll = (name: string) => JSON.parse(execFileSync(python!, [...args(), 'enroll', name], { encoding: 'utf8' })) as Credential
   let process: ChildProcessWithoutNullStreams | undefined
   let target = ''
-  async function launch() {
-    const child = spawn(python!, [...args, 'serve', '--port', '0'])
+  async function launch(script = syncServer) {
+    const child = spawn(python!, [...args(script), 'serve', '--port', '0'])
     process = child
     const print = new Promise<string>((resolve, reject) => {
       child.once('error', reject)
@@ -170,11 +183,12 @@ test.skipIf(!python)('two independent clients converge through the real sync API
   async function pull(device: Credential, scope: SyncScope, cursor: number, items = [] as NonNullable<Workspace['piSync']>['outbox'][string][]) {
     return exchangeSchema.parse(await request(device, '/exchange', { schema: 1, policy: 1, scope, cursor, operations: items }))
   }
-  async function exchange(device: Credential, data: Workspace, at: number) {
+  async function exchange(device: Credential, data: Workspace, at: number, scope: SyncScope = 'core') {
     const state = data.piSync!
-    const items = Object.values(state.outbox).filter((item) => item.scope === 'core')
-    const response = await pull(device, 'core', state.cursor.core ?? 0, items)
-    expect(applyExchange(data, 'core', response, at)).toBe(true)
+    expect(selectedScopes(state)).toContain(scope)
+    const items = Object.values(state.outbox).filter((item) => item.scope === scope)
+    const response = await pull(device, scope, state.cursor[scope] ?? 0, items)
+    expect(applyExchange(data, scope, response, at)).toBe(true)
   }
   try {
     const a = enroll('Laptop storage'), b = enroll('Desktop storage')
@@ -190,8 +204,18 @@ test.skipIf(!python)('two independent clients converge through the real sync API
     recordScores(first, afternoon)
     expect(first.scores[0].value).toBe(98)
     expect(first.scoreEvents.map((event) => event.id)).toContain(checkPenaltyId(check.id))
+    const directive = { ...blankDirective(morning, 0), title: 'Review formulas' }
+    const intention = { ...blankIntention(morning, directive.id), situation: 'After lunch', action: 'Open notes' }
+    first.reinforcement.directives.push(directive)
+    first.reinforcement.intentions.push(intention)
+    const opportunity = openOpportunity(first, intention, midday)
+    recordOpportunity(opportunity, 'Remembered and completed', midday)
+    first.reinforcement.device = { ...first.reinforcement.device, desktop: true, foreground: true,
+      apps: { [intention.id]: 'private-fixture.exe' }, deliveries: [{ id: opportunity.id, at: iso(midday), channel: 'desktop', day }] }
+    second.reinforcement.device.desktop = true
     const firstIdentity = identitySchema.parse(await request(a, '/device'))
-    enrollWorkspace(first, firstIdentity, url, options, {}, {}, afternoon)
+    expect(firstIdentity.intentions === true).toBe(intentions)
+    enrollWorkspace(first, firstIdentity, url, intentionOptions, {}, {}, afternoon)
     await exchange(a, first, afternoon)
     const secondIdentity = identitySchema.parse(await request(b, '/device'))
     const preview = await pull(b, 'core', 0)
@@ -200,7 +224,51 @@ test.skipIf(!python)('two independent clients converge through the real sync API
     enrollWorkspace(second, secondIdentity, url, options, heads, { core: preview.cursor }, afternoon)
     expect(second.plans).toEqual(first.plans)
     expect(second.scores).toEqual(first.scores)
+    expect(second.tasks[0]).toMatchObject({ id: firstTask.id, status: 'Completed', completedAt: iso(midday) })
     expect(second.tasks[0].completionNotes).toBe('')
+    expect(second.reinforcement.directives).toEqual([])
+    if (intentions) {
+      await exchange(a, first, afternoon, 'intentions')
+      const declined = await pull(b, 'intentions', 0)
+      expect(declined.changes.map((record) => record.kind)).toContain('reinforcement')
+      expect(applyExchange(second, 'intentions', declined, afternoon)).toBe(false)
+      expect(second.reinforcement.intentions).toEqual([])
+      expect(second.piSync!.cursor.intentions).toBeUndefined()
+
+      changeSyncOptions(second, intentionOptions, true, afternoon)
+      // Start from the accepted feed before sending any freshly opted-in local records.
+      expect(applyExchange(second, 'intentions', declined, afternoon)).toBe(true)
+      await exchange(b, second, afternoon, 'intentions')
+      expect(second.reinforcement.directives).toEqual([directive])
+      expect(second.reinforcement.intentions).toEqual([intention])
+      expect(second.reinforcement.opportunities).toEqual([opportunity])
+      expect(second.reinforcement.device).toMatchObject({ desktop: true, foreground: false, apps: {}, deliveries: [] })
+      expect(second.scores).toEqual(first.scores)
+
+      changeSyncOptions(second, options, true, afternoon)
+      const consentCursor = second.piSync!.cursor.intentions!
+      change(first, afternoon, (data) => { data.reinforcement.directives[0].active = false })
+      await exchange(a, first, afternoon, 'intentions')
+      expect(selectedScopes(second.piSync!)).not.toContain('intentions')
+      expect(second.piSync!.cursor.intentions).toBe(consentCursor)
+      expect(second.reinforcement.directives[0].active).toBe(true)
+      changeSyncOptions(second, intentionOptions, true, afternoon)
+      await exchange(b, second, afternoon, 'intentions')
+      expect(second.reinforcement.directives[0].active).toBe(false)
+    } else {
+      expect(Object.values(first.piSync!.outbox).some((item) => item.scope === 'intentions')).toBe(true)
+    }
+
+    preferReminders(first, true, afternoon)
+    await exchange(a, first, afternoon)
+    await exchange(b, second, afternoon)
+    expect(canSendDesktopCue(first)).toBe(true)
+    expect(canSendDesktopCue(second)).toBe(false)
+    preferReminders(second, true, afternoon)
+    await exchange(b, second, afternoon)
+    await exchange(a, first, afternoon)
+    expect(canSendDesktopCue(first)).toBe(false)
+    expect(canSendDesktopCue(second)).toBe(true)
 
     await stop()
     change(first, afternoon, (data) => {
@@ -213,11 +281,23 @@ test.skipIf(!python)('two independent clients converge through the real sync API
     expect(Object.keys(first.piSync!.outbox).length).toBeGreaterThan(0)
     second.notifications.push({ id: 'pending', at: check.at, group: 'Accountability', title: 'Check in',
       body: 'Try now', path: checkInPath(check.id), read: false })
-    const local = indexedRepository('offline-' + newId())
-    await local.save('personal', 0, first)
-    const restarted = (await local.load('personal')).data
+    const localName = 'offline-' + newId(), peerName = 'peer-' + newId()
+    await indexedRepository(localName).save('personal', 0, first)
+    await indexedRepository(peerName).save('personal', 0, second)
+    const restarted = (await indexedRepository(localName).load('personal')).data
+    Object.assign(second, (await indexedRepository(peerName).load('personal')).data)
     await launch()
+    const queued = Object.values(restarted.piSync!.outbox).filter((item) => item.scope === 'core')
+    const uploadCursor = restarted.piSync!.cursor.core!
+    // Ignore a committed reply as if the client lost its connection before persisting it.
+    const lost = await pull(a, 'core', uploadCursor, queued)
+    expect(restarted.piSync!.cursor.core).toBe(uploadCursor)
+    expect((await pull(a, 'core', uploadCursor, queued)).receipts).toEqual(lost.receipts)
     await exchange(a, restarted, afternoon)
+    const downloadCursor = second.piSync!.cursor.core!
+    const discarded = await pull(b, 'core', downloadCursor)
+    expect(discarded.changes.length).toBeGreaterThan(0)
+    expect(second.piSync!.cursor.core).toBe(downloadCursor)
     await exchange(b, second, afternoon)
     expect(second.checks.find((item) => item.id === check.id)?.status).toBe('submitted')
     expect(second.responses).toHaveLength(0)
@@ -237,8 +317,39 @@ test.skipIf(!python)('two independent clients converge through the real sync API
     expect(second.tasks[0].due).toBe('16:00')
     resolveSyncConflict(second, key, 'server', afternoon)
     expect(second.tasks[0].due).toBe('15:00')
+
+    change(second, afternoon, (data) => saveTask(data, { ...data.tasks[0], title: 'Stale offline title' }, afternoon, firstTask.id))
+    change(restarted, afternoon, (data) => updateTask(data, firstTask.id, 'Completed', afternoon, '', true))
+    await exchange(a, restarted, afternoon)
+    await exchange(b, second, afternoon)
+    expect(second.piSync!.conflicts[key].payload?.deletedAt).toBe(iso(afternoon))
+    resolveSyncConflict(second, key, 'server', afternoon)
+    expect(second.tasks[0].deletedAt).toBe(iso(afternoon))
+    expect(second.tasks[0].title).toBe(firstTask.title)
+
+    if (!intentions) {
+      await stop()
+      await launch(currentServer)
+      const upgraded = identitySchema.parse(await request(a, '/device'))
+      expect(upgraded).toMatchObject({ serverId: firstIdentity.serverId, deviceId: firstIdentity.deviceId, intentions: true })
+      changeSyncOptions(second, intentionOptions, true, afternoon)
+      await exchange(a, restarted, afternoon, 'intentions')
+      await exchange(b, second, afternoon, 'intentions')
+      expect(second.reinforcement.opportunities).toEqual([opportunity])
+
+      // Model a code-only rollback on the same journal after an Intentions write.
+      await stop()
+      await launch()
+      expect(await request(a, '/device')).toEqual(firstIdentity)
+      change(restarted, afternoon, (data) => saveTask(data, { ...blankTask(day, true), title: 'After code rollback' }, afternoon))
+      await exchange(a, restarted, afternoon)
+      await exchange(b, second, afternoon)
+      expect(second.tasks.some((item) => item.title === 'After code rollback')).toBe(true)
+      expect(second.tasks.find((item) => item.id === firstTask.id)?.deletedAt).toBe(iso(afternoon))
+      expect(second.reinforcement.opportunities).toEqual([opportunity])
+    }
   } finally {
     await stop()
     rmSync(directory, { recursive: true, force: true })
   }
-}, 25_000)
+}

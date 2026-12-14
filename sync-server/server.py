@@ -16,12 +16,18 @@ import socketserver
 import sqlite3
 import threading
 import time
+from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 from zoneinfo import TZPATH, ZoneInfo, ZoneInfoNotFoundError
 
 SCHEMA = 1
 POLICY = 1
+SERVICE_VERSION = '0.5.0'
+BUILD_FILES = ('server.py', 'schema.sql', 'records-v1.json')
+BUILD_ID = sha256(b''.join(
+    sha256(Path(__file__).with_name(name).read_bytes()).digest() for name in BUILD_FILES
+)).hexdigest()
 MAX_BODY = 2 * 1024 * 1024
 MAX_RECORD = 384 * 1024
 BATCH = 48
@@ -426,9 +432,11 @@ def exchange(db, device, body):
     try:
         require(db.execute('SELECT 1 FROM devices WHERE id=? AND revoked IS NULL', (device,)).fetchone(),
                 'revoked_device', 401)
-        receipts = [apply_operation(db, device, scope, op) for op in operations]
         seq = db.execute('SELECT coalesce(max(sequence),0) FROM changes').fetchone()[0]
         require(cursor <= seq, 'cursor_ahead', 409)
+        receipts = [apply_operation(db, device, scope, op) for op in operations]
+        if operations:
+            seq = db.execute('SELECT coalesce(max(sequence),0) FROM changes').fetchone()[0]
         changes, size, more = [], 0, False
         rows = db.execute('SELECT * FROM changes WHERE scope=? AND sequence>? ORDER BY sequence LIMIT ?',
                           (scope, cursor, BATCH + 1))
@@ -648,7 +656,9 @@ class Handler(BaseHTTPRequestHandler):
                 require(self.server.allow('health', 60), 'rate_limit', 429)
                 with closing(open_db(self.server.database)) as db:
                     db.execute("SELECT value FROM meta WHERE name='id'").fetchone()
-                self.send_json(200, {'status': 'ok', 'schema': SCHEMA})
+                self.send_json(200, {'status': 'ok', 'schema': SCHEMA, 'policy': POLICY,
+                                     'version': SERVICE_VERSION, 'build': BUILD_ID,
+                                     'capabilities': {'intentions': True}})
                 return
             with closing(open_db(self.server.database)) as db:
                 device = self.authenticate(db)
@@ -696,9 +706,49 @@ def backup(path, destination, keep):
     return target
 
 
+def stage_restore(source, target):
+    """Prepare a backup on a new lineage without opening it to previous devices."""
+    if not source.is_file():
+        raise RuntimeError('The source backup must already exist.')
+    if any(os.path.lexists(str(target) + suffix) for suffix in ('', '-wal', '-shm', '-journal')):
+        raise RuntimeError('The destination and SQLite sidecars must be absent.')
+    # Work beside the destination so publishing the verified file is atomic.
+    with TemporaryDirectory(prefix='.lock-it-restore-', dir=target.parent) as directory:
+        staged = Path(directory) / 'sync.sqlite3'
+        with closing(sqlite3.connect(source.resolve().as_uri() + '?mode=ro', uri=True)) as original, \
+                closing(sqlite3.connect(staged)) as copy:
+            original.backup(copy, pages=64, sleep=.05)
+            mode = copy.execute('PRAGMA journal_mode=DELETE').fetchone()[0]
+            if mode != 'delete' or copy.execute('PRAGMA user_version').fetchone()[0] != SCHEMA:
+                raise RuntimeError('Unsupported backup format.')
+            if copy.execute('PRAGMA integrity_check').fetchall() != [('ok',)] or \
+                    copy.execute('PRAGMA foreign_key_check').fetchone():
+                raise RuntimeError('Backup did not pass SQLite integrity checks.')
+            with copy:
+                if copy.execute("UPDATE meta SET value=? WHERE name='id'", (str(uuid4()),)).rowcount != 1:
+                    raise RuntimeError('Backup is missing its server identity.')
+                copy.execute('UPDATE devices SET revoked=? WHERE revoked IS NULL', (stamp(),))
+        if os.name == 'posix':
+            staged.chmod(0o600)
+        with staged.open('r+b') as contents:
+            os.fsync(contents.fileno())
+        # Both operations publish atomically and fail if the destination exists.
+        if os.name == 'nt':
+            staged.rename(target)
+        else:
+            os.link(staged, target)
+        if os.name == 'posix':
+            fd = os.open(target.parent, os.O_RDONLY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+
+
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--version', action='version', version=f'Lock It Sync {SERVICE_VERSION} ({BUILD_ID})')
     parser.add_argument('--db', type=Path, default=Path('/var/lib/lock-it/sync.sqlite3'))
     commands = parser.add_subparsers(dest='command', required=True)
     serve = commands.add_parser('serve')
@@ -713,7 +763,16 @@ def main():
     save = commands.add_parser('backup')
     save.add_argument('directory', type=Path)
     save.add_argument('--keep', type=int, default=14)
+    restore = commands.add_parser('stage-restore', help='prepare --db backup at a new path with revoked credentials')
+    restore.add_argument('destination', type=Path)
     args = parser.parse_args()
+    if args.command == 'stage-restore':
+        try:
+            stage_restore(args.db, args.destination)
+        except (OSError, RuntimeError, sqlite3.Error) as error:
+            parser.error(str(error))
+        print(args.destination)
+        return
     if args.command not in ('serve', 'enroll') and not args.db.is_file():
         parser.error('the sync database must already exist')
     initialize(args.db)

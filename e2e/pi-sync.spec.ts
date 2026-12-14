@@ -6,7 +6,9 @@ import type { RemoteRecord } from '../src/domain/piState'
 const identity = { serverId: '1ca2fe0b-c60d-4f57-b082-c397d9d2e242', deviceId: '5cb21b07-89f9-401c-a3d6-a26af688a78a',
   deviceName: 'Test laptop', schema: 1, policy: 1 }
 
-async function mockDesktop(page: Page, options: { fresh?: boolean; offline?: boolean; existingServerProfile?: boolean } = {}) {
+async function mockDesktop(page: Page, options: {
+  fresh?: boolean; offline?: boolean; existingServerProfile?: boolean; intentions?: boolean
+} = {}) {
   const initial = emptyWorkspace()
   if (!options.fresh) initial.preferences = { ...defaultPreferences(), name: 'Casey', zone: 'UTC' }
   const serverData = emptyWorkspace()
@@ -55,7 +57,9 @@ async function mockDesktop(page: Page, options: { fresh?: boolean; offline?: boo
             if (!credential && !args.token) throw new Error('Missing device credential.')
             if (!args.body) return device
             const { scope, cursor, operations } = args.body
-            if (scope === 'intentions') throw new Error('Unknown synchronization scope.')
+            const exchanges: string[] = JSON.parse(sessionStorage.getItem('pi-test-exchanges') ?? '[]')
+            sessionStorage.setItem('pi-test-exchanges', JSON.stringify([...exchanges, scope]))
+            if (scope === 'intentions' && !device.intentions) throw new Error('Unknown synchronization scope.')
             const receipts = operations.map(({ opId, kind, entity, payload }) => {
               const record = { sequence: ++sequence, revision: 1, scope, kind, entity, payload }
               history.push(record)
@@ -70,7 +74,8 @@ async function mockDesktop(page: Page, options: { fresh?: boolean; offline?: boo
         },
       },
     })
-  }, { data: initial, device: identity, changes, fresh: options.fresh ?? false, offline: options.offline ?? false })
+  }, { data: initial, device: { ...identity, intentions: options.intentions || undefined }, changes,
+    fresh: options.fresh ?? false, offline: options.offline ?? false })
 }
 
 test('enrolls from Settings, queues an offline task, and clears the queue after reconnecting', async ({ page }) => {
@@ -147,4 +152,31 @@ test('a legacy HarshyPi can enroll and keep core sync when private Intentions ar
   await page.getByRole('button', { name: 'Back up and connect' }).click()
   await expect(sync.getByText('HarshyPi needs an update to receive Intentions.')).toBeVisible()
   await expect(page.getByRole('link', { name: 'Synced. Open synchronization settings' })).toBeVisible()
+})
+
+test('a capable service receives Intentions exchanges only while the device has opted in', async ({ page }) => {
+  await mockDesktop(page, { intentions: true })
+  await page.goto('/#/settings')
+  const sync = page.locator('#synchronization')
+  const consent = sync.getByRole('checkbox', { name: 'Intentions, directives, training, and private reviews' })
+  const exchanges = () => page.evaluate(() => JSON.parse(sessionStorage.getItem('pi-test-exchanges') ?? '[]') as string[])
+  const synced = page.getByRole('link', { name: 'Synced. Open synchronization settings' })
+
+  await sync.getByLabel('Device credential').fill('li_' + 'A'.repeat(43))
+  await sync.getByRole('button', { name: 'Preview merge' }).click()
+  await page.getByRole('button', { name: 'Back up and connect' }).click()
+  await expect(synced).toBeVisible()
+  expect(await exchanges()).not.toContain('intentions')
+
+  await consent.check()
+  await sync.getByRole('button', { name: 'Save sync settings' }).click()
+  await expect.poll(exchanges).toContain('intentions')
+  await expect(synced).toBeVisible()
+
+  await consent.uncheck()
+  const before = (await exchanges()).length
+  await sync.getByRole('button', { name: 'Save sync settings' }).click()
+  await expect.poll(async () => (await exchanges()).slice(before)).toContain('core')
+  await expect(synced).toBeVisible()
+  expect((await exchanges()).slice(before)).not.toContain('intentions')
 })

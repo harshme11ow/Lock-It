@@ -10,7 +10,7 @@ Use the private Tailscale HTTPS base path `/lock-it/api/v1`. Send `Authorization
 
 | Method and path | Purpose |
 | --- | --- |
-| `GET /health` | Minimal reachability and protocol version |
+| `GET /health` | Reachability, schema and policy, service version, build fingerprint, and supported capabilities |
 | `GET /device` | Authenticated device identity and schema and policy version |
 | `POST /exchange` | Submit operations and retrieve changes after a scope cursor |
 | `POST /enroll` | Optional owner-only registration using Tailscale Serve identity |
@@ -24,6 +24,16 @@ Send `schema: 1`, `policy: 1`, `scope`, `cursor`, and `operations`. Each operati
 Identical retries receive the original durable receipt. Reusing an operation UUID with a different body returns HTTP 409. The client commits the new cursor with the applied state before requesting another page. The server accepts requests up to 2 MiB and 48 operations, and returns bounded pages of up to 48 changes. Windows sends up to eight operations or 1 MiB per request.
 
 The server uses indexed scope and sequence scans. Its tables are `meta`, `devices`, `changes`, `heads`, and `receipts`. `heads` addresses the latest revision. `changes` preserves the audit history and supplies merge bases. A SQL transaction commits each batch and its receipts. History and tombstones currently grow with accepted edits.
+
+The 0.5.0 service reports `version`, `build`, `policy`, and `capabilities.intentions` on `/health` alongside `status` and `schema`. Compare the build fingerprint with `python3 -IB server.py --version` on the staged three-file bundle. It hashes the exact bytes of `server.py`, `schema.sql`, and `records-v1.json` once at process startup. Compare artifacts with the same line endings. The authenticated `/device` capability still controls client negotiation. Legacy health responses remain valid evidence of reachability and schema only.
+
+A cursor beyond the journal tip returns `409 cursor_ahead` before the server applies any upload in that request. A restored database can also reuse sequence numbers and revisions at or below an existing cursor. Clients could then skip records silently. Stage older backups with a new server identity and revoked credentials using the [recovery procedure](HOMELAB_DEPLOYMENT.md#restore-an-older-backup). Never reset a returning client's cursor in place as a substitute for reconciliation.
+
+### Journal retention
+
+Keep the full v1 journal. The server needs old revisions for three-way merge, receipt targets for exact replay, current heads including tombstones, and the ordered stream for each scope. A successful response proves neither that the client committed its cursor nor that an offline device has discarded its queued base revisions. The configured backup rotation bounds snapshot copies only. Revoking a device also does not establish which history is removable.
+
+An eventual compacting protocol needs durable per-device, per-scope acknowledgments after the client transaction, a floor for each retained feed, and a snapshot/reconciliation path for devices below that floor. It must still replay accepted operation IDs and preserve tombstones, and must surface edits whose merge bases have been retired for explicit review. Those are shared protocol and persistence changes for Integration review. For now, measure bytes and journal growth during preflight and use free disk headroom and backup scheduling to manage storage.
 
 Run `node scripts/generate-sync-schema.mjs` after changing a wire model. Review `sync-server/records-v1.json` and version any incompatible changes. Keep client and server schema, migrations and scoring policy in sync.
 
