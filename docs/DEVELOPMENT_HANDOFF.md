@@ -4,6 +4,8 @@ See [Project State](PROJECT_STATE.md) for the December 12 audit and [Multi-agent
 
 The 0.4.0 workspace update is documented below. Live HarshyPi observations date to December 7, 2026, Eastern time. Check the working tree and, for an authorized production task, the live service before making changes.
 
+For the 0.5.0 analytics review, use `workstream/analytics-ux` implementation commit `7958c49613d0c5f783acfffff2fd5ca4bb1fc6fc`. The workstream handoff records the read-only projection rules, Windows checks, and remaining native accessibility acceptance. [Analytics workstream handoff](workstreams/ANALYTICS.md)
+
 ## Where to resume
 
 1. Read [AGENTS.md](../AGENTS.md) and run `git status --short`. Commit `451ac16` contains the original synchronization implementation, `45d7fd4` adds deployment and backup integration, and `89097aa` adds first-launch automatic enrollment. The [Intent Reinforcement report](INTENT_REINFORCEMENT.md) covers 0.4.0.
