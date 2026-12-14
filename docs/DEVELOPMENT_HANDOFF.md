@@ -4,6 +4,8 @@ See [Project State](PROJECT_STATE.md) for the December 12 audit and [Multi-agent
 
 The 0.4.0 workspace update is documented below. Live HarshyPi observations date to December 7, 2026, Eastern time. Check the working tree and, for an authorized production task, the live service before making changes.
 
+For the v0.5.0 integration status, use [Project State](PROJECT_STATE.md#december-13-v050-integration). The integration branch contains all three reviewed workstreams. Use the separate `rc050fresh` and `rc050upgrade` Windows QA identities for installer acceptance.
+
 ## December 13 sync handoff
 
 Review `workstream/harshypi-sync` for the 0.5.0 service candidate. The patch stays within the Sync-owned Python service and tests. The health response adds operational provenance fields. Authenticated identity, exchange envelopes, the wire record schema, SQLite schema and policy versions remain compatible. Existing deployments use a code-only upgrade. An older backup requires a staged new server identity, revoked backed-up credentials and explicit reconciliation before any existing client rejoins. [Upgrade and restore runbook](HOMELAB_DEPLOYMENT.md#backup-restore-and-rollback)

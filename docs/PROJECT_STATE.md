@@ -2,6 +2,14 @@
 
 Audit date: December 12, 2026, Eastern time. This report distinguishes checked-out source, compiled artifacts, the installed app, GitHub publication, and the live backend. It is the project-planning baseline.
 
+## December 13 v0.5.0 integration
+
+The three workstream checkouts were clean and shared baseline `60042f0bc90a34ad52e3c79f98985d9982f88a80`, preserved locally at `recovery/v0.5.0-pre-integration`. Integration reviewed and merged Sync (`203d00b` → `8dc1771`), AI (`757cc02` → `8e8d93d`), and Analytics (`7958c49`, `c3bdffb` → `6be19e2`). Both handoff sections were retained when resolving the documentation conflict. No persisted model, store, scoring policy, SQLite migration, or authenticated exchange contract changed.
+
+- Sync adds service provenance and a staged backup restore that rotates the journal identity and revokes restored credentials. Schema and policy remain at 1. AI adds contextual deterministic coaching and advisory Ollama guidance. Analytics adds read-only score and behavior projections. Older or sparse records limit some analytics comparisons.
+- Integration passed TypeScript and lint, 82 Vitest tests with disposable candidate and legacy sync services, 16 isolated Chromium browser scenarios, and 12 Python HTTP service tests on Windows. The browser checks wait for the app to confirm saved state before reloading. Four Windows Rust tests passed in a host developer environment with the isolated Credential Manager fixture and synthetic SQLite migration and rollback cases.
+- The combined application source retains version 0.4.0 pending isolated Windows installer acceptance. This integration had no new observations of the personal installation, GitHub publication, or the live HarshyPi service. Previously verified versions and artifacts are documented below.
+
 ## December 13 sync workstream acceptance
 
 The Sync worktree was checked at shared baseline `60042f0bc90a34ad52e3c79f98985d9982f88a80` before applying the 0.5.0 service changes on `workstream/harshypi-sync`. The desktop repository version is 0.4.0. The new Python service identifies itself as 0.5.0 with an exact three-file build fingerprint, schema 1, policy 1, and the Intentions capability. The December 12 installer, installed desktop and GitHub observations below are historical. This work produced no installer or publication and made no live HarshyPi observations.
