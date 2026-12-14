@@ -5,36 +5,42 @@ import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YA
 import { useWorkspace } from '../app/workspace'
 import { Button, Empty, Field, Modal, PanelTitle, number } from '../components/ui'
 import { addDays, atLocal, formatDay, formatTime, localDay, localTime } from '../domain/calendar'
-import { instant, type Preferences } from '../domain/model'
+import { instant, iso, type Preferences } from '../domain/model'
+import { accountability } from '../domain/analytics'
 import { taskDisplayStatus, planDay, updateTask } from '../domain/tasks'
 import { deferCheck, openCheck } from '../domain/checkins'
 import { checkInPath } from '../domain/notifications'
 import { nextActionableCheck } from '../domain/scheduling'
 import { TaskEditor } from './Tasks'
 import { useOnline } from '../services/social'
+import './analytics.css'
 
-export function ScoreChart({ points, gradientId = 'overview', prefs }: { points: { at: number | string; value: number | null }[]; gradientId?: string; prefs?: Preferences }) {
-  const start = points[0]?.at
-  const end = points.at(-1)?.at
+export function ScoreChart({ points, gradientId = 'overview', prefs }: { points: { at: number; value: number | null }[]; gradientId?: string; prefs?: Preferences }) {
+  if (!points.length) return null
+  const start = points[0].at
+  const end = points.at(-1)?.at ?? start
   const ticks: number[] = []
-  if (prefs && typeof start === 'number' && typeof end === 'number') {
+  if (prefs) {
     const step = end - start > 8 * 3_600_000 ? 2 * 3_600_000 : 3_600_000
     const rounded = Math.floor(start / 60_000) * 60_000 - Number(localTime(start, prefs.zone).slice(3)) * 60_000
     for (let tick = rounded < start ? rounded + step : rounded; tick <= end; tick += step) ticks.push(tick)
   }
-  return <div className="chart-container" role="img" aria-label="Productivity score timeline" tabIndex={0}>
+  const label = (at: number) => prefs ? formatTime(at, prefs) : formatDay(iso(at).slice(0, 10))
+  return <div className="chart-container" aria-hidden="true">
     <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={150}>
-      <AreaChart data={points} margin={{ top: 9, right: 8, left: -14, bottom: 0 }}>
+      <AreaChart data={points} accessibilityLayer={false} margin={{ top: 9, right: 18, left: -14, bottom: 0 }}>
         <defs><linearGradient id={gradientId} x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="#678eff" stopOpacity={0.28} /><stop offset="100%" stopColor="#678eff" stopOpacity={0.015} /></linearGradient></defs>
         <CartesianGrid stroke="#273449" strokeDasharray="3 5" vertical={false} />
-        <XAxis dataKey="at" type={prefs ? 'number' : 'category'} domain={['dataMin', 'dataMax']} minTickGap={20} ticks={ticks.length >= 2 ? ticks : undefined}
-          tickFormatter={(value: number | string) => typeof value === 'number' && prefs ? formatTime(value, prefs) : String(value)}
+        <XAxis dataKey="at" type="number" domain={start === end ? [start - 1, end + 1] : ['dataMin', 'dataMax']} minTickGap={20}
+          ticks={start === end ? [start] : prefs ? ticks.length >= 2 ? ticks : [start, end] : undefined}
+          tickFormatter={label}
           tick={{ fill: '#8292aa', fontSize: 11 }} tickLine={false} axisLine={false} tickMargin={10} />
         <YAxis domain={[0, 100]} ticks={[0, 25, 50, 75, 100]} tickFormatter={(value) => value + '%'} tickLine={false} axisLine={false} tick={{ fill: '#8292aa', fontSize: 11 }} />
-        <Tooltip labelFormatter={(value) => typeof value === 'number' && prefs ? formatTime(value, prefs) : value}
+        <Tooltip labelFormatter={(value) => label(Number(value))}
           formatter={(value) => [number(Number(value)) + '%', 'Score']}
           contentStyle={{ backgroundColor: '#111c31', borderColor: '#2b3a56', borderRadius: 8, fontSize: 12 }} labelStyle={{ color: '#a4b0c3' }} />
         <Area type={prefs ? 'stepAfter' : 'linear'} dataKey="value" stroke="#7297ff" strokeWidth={2.4} fill={'url(#' + gradientId + ')'}
+          dot={!prefs || start === end ? { r: points.length > 35 ? 1.5 : 3, fill: '#93adff' } : false}
           activeDot={{ r: 5, strokeWidth: 2, stroke: '#0e1727', fill: '#93adff' }} isAnimationActive={false} />
       </AreaChart>
     </ResponsiveContainer>
@@ -83,9 +89,8 @@ export default function Overview() {
   }
   const focus = Math.floor(data.sessions.filter((entry) => entry.endedAt && localDay(instant(entry.startedAt), prefs.zone) === day)
     .reduce((sum, entry) => sum + entry.elapsed, 0) / 60_000)
-  const relevantChecks = checks.filter((entry) => entry.status === 'submitted' || (entry.eligible && !entry.recoveredAt && instant(entry.at) <= now))
+  const counts = accountability(data, day, day, now)
   const completed = tasks.filter((entry) => entry.status === 'Completed').length
-  const checkRate = relevantChecks.length ? Math.round(relevantChecks.filter((entry) => entry.status === 'submitted').length * 100 / relevantChecks.length) + '%' : '—'
   const value = score?.value ?? null
   const change = value !== null ? Math.round(value - (history.find((entry) => entry.after !== null)?.after ?? value)) : null
   const points = history.filter((entry) => entry.after !== null).map((entry) => ({ at: instant(entry.at), value: entry.after }))
@@ -112,19 +117,18 @@ export default function Overview() {
         <Button onClick={() => setTask(true)}><Plus size={18} /> New task</Button>
       </div>
     </div>
-    <IntentOverview compact />
     <div className="dashboard-top">
       <section className="panel score-card">
-        <PanelTitle icon={<Target size={17} />} title="Daily score"><span className={'pill ' + (value === null ? 'pill-muted' : 'pill-blue')}>{score?.finalAt ? 'Finalized' : value === null ? 'Unrated' : 'Provisional'}</span></PanelTitle>
+        <PanelTitle icon={<Target size={17} />} title="Daily score"><span className={'pill ' + (value === null ? 'pill-muted' : 'pill-blue')}>{dailyPlan?.kind === 'rest' ? 'Rest day' : value === null ? 'Unrated' : score?.finalAt ? 'Finalized' : 'Provisional'}</span></PanelTitle>
         <div className="score-body">
           <div className="score-gauge" aria-label={value === null ? 'No score' : Math.round(value) + '% daily score'}>
             <svg viewBox="0 0 120 120" aria-hidden="true"><circle className="ring-track" cx="60" cy="60" r="51" /><circle className="ring-value" cx="60" cy="60" r="51" pathLength="100" strokeDasharray={(value ?? 0) + ' 100'} /></svg>
             <div><strong>{number(value)}</strong>{value !== null && <span>%</span>}</div>
           </div>
           <div className="score-details">
-            <div className="score-change">{change !== null && change < 0 ? <ArrowDownRight size={16} /> : <Activity size={15} />}{change === null ? 'No change yet' : (change > 0 ? '+' : '') + change + ' pts today'}</div>
-            <strong>{score?.completed ?? 0} <span>/ {score?.committed ?? 0}</span></strong>
-            <small>{score?.kind === 'rest' ? 'Rest day' : value === null ? 'No scored commitments' : 'Commitments complete'}</small>
+            {change !== null && <div className="score-change">{change < 0 ? <ArrowDownRight size={16} /> : <Activity size={15} />}{(change > 0 ? '+' : '') + change + ' pts today'}</div>}
+            {value !== null && <strong>{score?.completed} <span>/ {score?.committed}</span></strong>}
+            <small>{value !== null ? 'Locked commitments complete' : !dailyPlan ? 'Lock a plan to start scoring' : dailyPlan.kind === 'rest' ? 'No score on rest days' : 'No scored commitments'}</small>
           </div>
         </div>
         <button className="text-action card-footer" onClick={() => setLedger(true)}>Score breakdown <ChevronRight size={15} /></button>
@@ -153,7 +157,7 @@ export default function Overview() {
         <PanelTitle icon={<Activity size={17} />} title="Productivity timeline"><span className="pill pill-muted">Today</span></PanelTitle>
         <p className="panel-description">Score changes throughout your day.</p>
         {points.length > 1 ? <ScoreChart points={points} prefs={prefs} /> : <Empty title="No score history yet" icon={<Activity size={20} />}>Lock a plan with scored commitments to begin tracking.</Empty>}
-        <div className="timeline-footer"><span><i /> Daily score</span><div className="button-row"><button className="text-action" onClick={() => setShowActivity(true)}>Activity log</button><Link className="text-action" to="/analytics">View analytics <ArrowRight size={14} /></Link></div></div>
+        <div className="timeline-footer"><span><i /> Daily score</span><div className="button-row"><button className="text-action" onClick={() => setShowActivity(true)}>Activity log</button><Link className="text-action" to="/analytics?range=today">Explore score events <ArrowRight size={14} /></Link></div></div>
       </section>
       <section className="panel commitments-card">
         <PanelTitle icon={<ListChecks size={17} />} title="Today’s commitments"><Link className="icon-button" aria-label="Open my tasks" to="/tasks"><ChevronRight size={18} /></Link></PanelTitle>
@@ -178,10 +182,11 @@ export default function Overview() {
         { icon: CircleCheck, label: 'Tasks completed', value: String(completed), color: 'green' },
         { icon: CrossFocus, label: 'Focus time', value: focus + 'm', color: 'blue' },
         { icon: Activity, label: 'Weekly average', value: mean === null ? '—' : Math.round(mean) + '%', color: 'purple' },
-        { icon: MessageSquareCheck, label: 'Check-in rate', value: checkRate, color: 'cyan' },
+        { icon: MessageSquareCheck, label: 'Required check-ins answered', value: counts.checks ? counts.answered + ' / ' + counts.checks : '—', color: 'cyan' },
         { icon: Flame, label: 'Consistency', value: streak + (streak === 1 ? ' day' : ' days'), color: 'amber' },
       ].map(({ icon: Icon, label, value: stat, color }) => <div className="panel stat-card" key={label}><span className={'stat-icon ' + color}><Icon size={17} /></span><div><span>{label}</span><strong>{stat}</strong></div></div>)}
     </section>
+    <IntentOverview compact />
     {mode === 'personal' && snapshot?.friends.some((entry) => entry.state === 'accepted') && <section className="panel padded-panel friend-activity">
       <PanelTitle title="Friend activity" icon={<Activity size={17} />}><Link className="text-action" to="/friends">View friends <ArrowRight size={14} /></Link></PanelTitle>
       <div className="history-list">{snapshot.friends.filter((entry) => entry.state === 'accepted').slice(0, 5).map((entry) => <div key={entry.id}>

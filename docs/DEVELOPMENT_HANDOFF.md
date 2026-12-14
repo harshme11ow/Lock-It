@@ -12,6 +12,9 @@ To reproduce the Windows matrix, set `LOCK_IT_TEST_PYTHON` and point `LOCK_IT_TE
 
 Integration still owns release acceptance on two installed QA identities. Before live Intentions opt-in, verify the actual deployed bundle, private routes, resource ceilings and backup/export schedule, and rehearse downgrade on a copy of the target database. Keep full journal history until Integration reviews a protocol for retention that preserves old clients, accepted receipts, and deletions.
 
+## December 13 analytics handoff
+For the 0.5.0 analytics review, use `workstream/analytics-ux` implementation commit `7958c49613d0c5f783acfffff2fd5ca4bb1fc6fc`. The workstream handoff records the read-only projection rules, Windows checks, and remaining native accessibility acceptance. [Analytics workstream handoff](workstreams/ANALYTICS.md)
+
 ## Where to resume
 
 1. Read [AGENTS.md](../AGENTS.md) and run `git status --short`. Commit `451ac16` contains the original synchronization implementation, `45d7fd4` adds deployment and backup integration, and `89097aa` adds first-launch automatic enrollment. The [Intent Reinforcement report](INTENT_REINFORCEMENT.md) covers 0.4.0.

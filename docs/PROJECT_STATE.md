@@ -16,6 +16,12 @@ GitHub main and the clean original checkout now point to source **0.4.0** at `83
 
 Release consolidation reproduced the 0.4.0 Windows installer from an archive of that exact commit. All 142 tracked files matched after line-ending normalization. The SHA-256 is `2BA5CD11287A86903952771EAC67361F282D464A1D4CD75D8B152CC4F4771CA4`. Fresh Windows QA and native upgrade from 0.3.1 passed with synthetic data. The upgraded SQLite schema passed its integrity check and kept the original synthetic profile, task and locked plan. Both QA identities accepted an Intention toast and showed the compact window. Core backward compatibility passed against a disposable pinned 0.3.1 server. The personal installation remained 0.3.1 and live HarshyPi deployment was outside consolidation.
 
+## 0.5.0 Analytics and UX workstream · December 13, 2026 ET
+
+Implemented and verified in the analytics worktree at `7958c49613d0c5f783acfffff2fd5ca4bb1fc6fc` on the 0.4.0 source baseline. Daily scores, score-event details, commitment and check-in coverage, recovery outcomes, and weekly and monthly reviews use read-only projections over existing records. TypeScript and ESLint passed. Windows Vitest reported 58 passed and one optional Python sync test skipped. The isolated Edge suite passed all 15 flows on port 4183 with synthetic data. Integration review and native accessibility testing remain open. [Analytics implementation and test details](workstreams/ANALYTICS.md)
+
+Installer, installed version, GitHub, and live backend state were outside this validation. The latest documented reproduced installer remains 0.4.0, the last observed personal installation was 0.3.1, the consolidation recorded GitHub source at `83c108b`, and the last documented Pi health response reported schema 1. These observations come from the consolidation and audit, with no live recheck during this workstream.
+
 ## Original audit observations
 
 - **Repository source.** Package, Cargo and Tauri metadata say **0.4.0**. The audited integration and feature tip was `437da8120807f6fbfe41608a02a40c4d13211bab`. The local tag `baseline/v0.4.0` identifies the application snapshot `d79a64eeaeec5fe736b60700ce05ea73ec6d2b52`. The integration tip adds development infrastructure to that snapshot.

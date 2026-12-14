@@ -7,12 +7,17 @@ import type { Opportunity } from '../domain/reinforcementModel'
 import { triggerLabels } from '../domain/reinforcement'
 import { todayInWorkspace } from './IntentSchedule'
 import { Empty, Field, PanelTitle } from './ui'
+import '../pages/analytics.css'
 
 type Rate = ReturnType<typeof fraction>
 const percent = (rate: Rate) => rate.value === null ? 'N/A' : Math.round(rate.value) + '%'
 
 function RateCard({ name, rate, description }: { name: string; rate: Rate; description: string }) {
   return <article><h3>{name}</h3><strong>{percent(rate)}</strong><small>{rate.count} of {rate.total} · {description}</small></article>
+}
+
+function rateWithSample(rate: Rate) {
+  return rate.value === null ? 'No known outcomes' : percent(rate) + ' (' + rate.count + '/' + rate.total + ')'
 }
 
 export function IntentAnalytics() {
@@ -38,10 +43,13 @@ export function IntentAnalytics() {
         return values.length ? values.reduce((sum, item) => sum + item, 0) / values.length : null
       }
       return { day, end, Awareness: row.awareness.value, Execution: row.execution.value, Adherence: row.adherence.value,
+        awarenessSample: row.awareness, executionSample: row.execution, adherenceSample: row.adherence,
         'Initiation minutes': row.initiation, 'Anticipated effort': mean('anticipated'), 'Experienced effort': mean('experienced') }
     })
-    return { summary, trend }
-  }, [data, first, last, valid])
+    const previous = range === '7' || range === '30'
+      ? behavioralStats(data, addDays(first, -length), addDays(first, -1)) : null
+    return { summary, trend, previous }
+  }, [data, first, last, range, valid])
   const stats = analytics?.summary
   const methodLabel = (source: Opportunity['source']) => source === 'behavior' ? 'Behavioral cue' : source === 'review' ? 'Review' : triggerLabels[source]
   return <div className="intent-form"><section className="panel intent-panel">
@@ -54,11 +62,27 @@ export function IntentAnalytics() {
         <RateCard name="Execution" rate={stats.execution} description="completed after timely awareness, among known outcomes" />
         <RateCard name="Adherence" rate={stats.adherence} description="completed, among all known outcomes" />
         <RateCard name="Reporting coverage" rate={stats.coverage} description="eligible opportunities with either answer known" /></div>
-      <p className="muted">Unknown answers are excluded from awareness and execution rates. These measures are separate from the daily accountability score.</p>
+      <p className="muted">Rates use known answers. Intention outcomes, daily accountability, and recovery follow-through measure different records.</p>
+      {analytics?.previous && <section className="analytics-section">
+        <h3>{range === '7' ? 'Weekly' : 'Monthly'} comparison</h3>
+        <p className="muted">The current range includes today. A change needs at least five known answers for that metric in both periods.</p>
+        <div className="analytics-data"><table>
+          <caption>Reported Intention outcomes compared with the preceding {range} days</caption>
+          <thead><tr><th scope="col">Outcome</th><th scope="col">Current</th><th scope="col">Previous</th><th scope="col">Change</th></tr></thead>
+          <tbody>{([['Awareness', 'awareness'], ['Execution', 'execution'], ['Adherence', 'adherence']] as const).map(([label, key]) => {
+            const current = stats[key]
+            const previous = analytics.previous![key]
+            const change = current.value !== null && previous.value !== null && current.total >= 5 && previous.total >= 5
+              ? Math.round(current.value - previous.value) : null
+            return <tr key={key}><th scope="row">{label}</th><td>{rateWithSample(current)}</td><td>{rateWithSample(previous)}</td>
+              <td>{change === null ? 'Insufficient data' : (change > 0 ? '+' : '') + change + ' pts'}</td></tr>
+          })}</tbody>
+        </table></div>
+      </section>}
       {stats.coverage.count === 0 && <Empty title="No reported intention outcomes in this range"><p>Use an intention check-in to add an observation.</p></Empty>}
       {analytics && (stats.coverage.count > 0 || stats.attempts.length > 0) && <>
-        <div className="intent-chart" role="img" aria-label="Timely awareness and execution over the selected period">
-          <ResponsiveContainer width="100%" height="100%"><LineChart data={analytics.trend} margin={{ top: 12, left: 0, right: 24, bottom: 6 }}>
+        {stats.coverage.count > 0 && <><div className="intent-chart" role="img" aria-label="Reported awareness, execution, and adherence. Exact counts are in the trend data table.">
+          <ResponsiveContainer width="100%" height="100%"><LineChart accessibilityLayer={false} data={analytics.trend} margin={{ top: 12, left: 0, right: 24, bottom: 6 }}>
             <XAxis dataKey="day" tickFormatter={(day: string) => day.slice(5)} /><YAxis domain={[0, 100]} width={48} unit="%" />
             <Tooltip formatter={(value) => (typeof value === 'number' ? Math.round(value) + '%' : 'N/A')} />
             <Line type="monotone" name="Awareness" dataKey="Awareness" stroke="#78aaff" strokeWidth={2} isAnimationActive={false} />
@@ -66,11 +90,11 @@ export function IntentAnalytics() {
             <Line type="monotone" name="Adherence" dataKey="Adherence" stroke="#e5bc7f" strokeWidth={2} isAnimationActive={false} />
           </LineChart></ResponsiveContainer>
         </div>
-        <div className="button-row intent-legend"><span>● Awareness</span><span>● Execution</span><span>● Adherence</span></div>
+        <div className="button-row intent-legend"><span>● Awareness</span><span>● Execution</span><span>● Adherence</span></div></>}
         {stats.delayCount > 0 && <Trend data={analytics.trend} title="Task initiation delay" lines={['Initiation minutes']} />}
         {analytics.trend.some((row) => row['Anticipated effort'] !== null || row['Experienced effort'] !== null) && <Trend data={analytics.trend} title="Self-reported discomfort" lines={['Anticipated effort', 'Experienced effort']} />}
-        <details><summary>View trend data</summary><div className="intent-table"><table><thead><tr><th>From</th><th>Through</th><th>Awareness</th><th>Execution</th><th>Adherence</th><th>Initiation</th><th>Anticipated</th><th>Experienced</th></tr></thead><tbody>
-          {analytics.trend.map((row) => <tr key={row.day}><td>{row.day}</td><td>{row.end}</td><td>{row.Awareness?.toFixed(0) ?? 'N/A'}</td><td>{row.Execution?.toFixed(0) ?? 'N/A'}</td><td>{row.Adherence?.toFixed(0) ?? 'N/A'}</td><td>{row['Initiation minutes']?.toFixed(1) ?? 'N/A'}</td><td>{row['Anticipated effort']?.toFixed(1) ?? 'N/A'}</td><td>{row['Experienced effort']?.toFixed(1) ?? 'N/A'}</td></tr>)}
+        <details><summary>View trend data</summary><div className="analytics-data" role="region" tabIndex={0} aria-label="Scrollable Intention trend table"><table><caption>Reported outcomes and observations by period</caption><thead><tr><th scope="col">From</th><th scope="col">Through</th><th scope="col">Awareness</th><th scope="col">Execution</th><th scope="col">Adherence</th><th scope="col">Initiation (min)</th><th scope="col">Anticipated effort</th><th scope="col">Experienced effort</th></tr></thead><tbody>
+          {analytics.trend.map((row) => <tr key={row.day}><th scope="row">{row.day}</th><td>{row.end}</td><td>{rateWithSample(row.awarenessSample)}</td><td>{rateWithSample(row.executionSample)}</td><td>{rateWithSample(row.adherenceSample)}</td><td>{row['Initiation minutes']?.toFixed(1) ?? 'N/A'}</td><td>{row['Anticipated effort']?.toFixed(1) ?? 'N/A'}</td><td>{row['Experienced effort']?.toFixed(1) ?? 'N/A'}</td></tr>)}
         </tbody></table></div></details>
       </>}
     </>}
@@ -114,7 +138,7 @@ export function IntentAnalytics() {
 
 function Trend({ data, title, lines }: { data: object[]; title: string; lines: string[] }) {
   return <div><h3>{title}</h3><div className="intent-chart" role="img" aria-label={title}>
-    <ResponsiveContainer width="100%" height="100%"><LineChart data={data} margin={{ top: 12, left: 0, right: 24, bottom: 6 }}>
+    <ResponsiveContainer width="100%" height="100%"><LineChart accessibilityLayer={false} data={data} margin={{ top: 12, left: 0, right: 24, bottom: 6 }}>
       <XAxis dataKey="day" tickFormatter={(day: string) => day.slice(5)} /><YAxis domain={[0, lines.length === 1 ? 'auto' : 10]} width={46} /><Tooltip />
       {lines.map((line, index) => <Line key={line} name={line} dataKey={line} stroke={index ? '#80d6ac' : '#78aaff'} strokeWidth={2} isAnimationActive={false} />)}
     </LineChart></ResponsiveContainer>
