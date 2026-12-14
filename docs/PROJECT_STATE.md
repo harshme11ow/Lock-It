@@ -8,7 +8,8 @@ The three workstream checkouts were clean and shared baseline `60042f0bc90a34ad5
 
 - Sync adds service provenance and a staged backup restore that rotates the journal identity and revokes restored credentials. Schema and policy remain at 1. AI adds contextual deterministic coaching and advisory Ollama guidance. Analytics adds read-only score and behavior projections. Older or sparse records limit some analytics comparisons.
 - Integration passed TypeScript and lint, 82 Vitest tests with disposable candidate and legacy sync services, 16 isolated Chromium browser scenarios, and 12 Python HTTP service tests on Windows. The browser checks wait for the app to confirm saved state before reloading. Four Windows Rust tests passed in a host developer environment with the isolated Credential Manager fixture and synthetic SQLite migration and rollback cases.
-- The combined application source retains version 0.4.0 pending isolated Windows installer acceptance. This integration had no new observations of the personal installation, GitHub publication, or the live HarshyPi service. Previously verified versions and artifacts are documented below.
+- Isolated 0.5.0 fresh installation and the 0.4.0 → 0.5.0 NSIS upgrade passed with separate synthetic Windows identities. The upgrade preserved exact locked-plan and task payloads. Both profiles passed SQLite integrity, Intentions, widget routing, Windows toast history, and clean shutdown. [Release and rollback procedure](RELEASE_0.5.0.md)
+- The application source is version 0.5.0. This integration had no new observations of the personal installation, GitHub publication, or the live HarshyPi service. Previously verified versions and artifacts are documented below.
 
 ## December 13 sync workstream acceptance
 

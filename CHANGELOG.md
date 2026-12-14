@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0
+
+- Prioritized today's score, upcoming check-in, and commitments on Overview. Added navigable score-event details, more precise response and recovery counts, and weekly and monthly reviews with sample sizes.
+- Added accessible data tables and comparisons for reported Intention outcomes.
+- Refined the offline check-in coach with task criteria, locked deadlines, and relevant history. Replies can include a labeled result or start time. Optional Ollama advice remains advisory.
+- Added HarshyPi service build provenance and an isolated backup restore command that rotates the journal identity and revokes restored device credentials. The authenticated sync protocol and SQLite schemas are unchanged.
+
 ## 0.4.0
 
 - Added Intentions to the main navigation and Overview. Create, edit, reorder, pin, archive, and restore personal directives, then link them to if–then rules and minimum actions.

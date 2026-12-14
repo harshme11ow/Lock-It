@@ -25,7 +25,7 @@ For the 0.5.0 analytics review, use `workstream/analytics-ux` implementation com
 
 ## Release and earlier development
 
-The app is at **0.4.0**. The x64 NSIS installer, isolated widget smoke test, and QA toast delivery to Windows notification history passed on December 12, 2026. Build the installer with `npm.cmd run tauri build -- --bundles nsis`. Bundles land under `src-tauri/target/release/bundle/nsis/` and are ignored by Git. Update by quitting Lock It, including the tray process, and running the matching installer over the existing installation.
+The Integration source is **0.5.0**. See the [0.5.0 release procedure](RELEASE_0.5.0.md) for the current build, QA, and rollback steps. The earlier 0.4.0 x64 NSIS build and isolated widget and toast verification are recorded in the [0.4.0 release evidence](RELEASE_0.4.0.md).
 
 | Release | Work to preserve |
 | --- | --- |
