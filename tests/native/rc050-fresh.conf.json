@@ -1,0 +1,7 @@
+{
+  "productName": "Lock It 050 Fresh QA",
+  "mainBinaryName": "lock-it-050-fresh-qa",
+  "identifier": "com.lockit.accountability.qa.rc050fresh",
+  "version": "0.5.0",
+  "build": { "beforeBuildCommand": "" }
+}

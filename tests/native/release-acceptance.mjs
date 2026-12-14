@@ -9,13 +9,19 @@ import { chromium, expect } from '@playwright/test'
 const [phase] = process.argv.slice(2)
 assert(process.platform === 'win32' && ['fresh', 'seed', 'upgrade'].includes(phase), 'Use fresh, seed, or upgrade on Windows.')
 const fresh = phase === 'fresh'
+const cycle050 = process.argv.includes('--cycle=050')
+const baseVersion = cycle050 ? '0.4.0' : '0.3.1'
+const releaseVersion = cycle050 ? '0.5.0' : '0.4.0'
+const baseSchema = cycle050 ? 4 : 3
 const python = process.env.LOCK_IT_TEST_PYTHON
 assert(python, 'Set LOCK_IT_TEST_PYTHON to the fixture Python interpreter.')
-const folder = fresh ? 'Lock It 040 Fresh QA' : 'Lock It 040 Upgrade QA'
-const id = 'com.lockit.accountability.qa.' + (fresh ? 'rc040fresh' : 'rc040upgrade')
-const exe = join(process.env.LOCALAPPDATA, folder, fresh ? 'lock-it-040-fresh-qa.exe' : 'lock-it-040-upgrade-qa.exe')
+const cycle = cycle050 ? '050' : '040'
+const folder = 'Lock It ' + cycle + (fresh ? ' Fresh QA' : ' Upgrade QA')
+const caseName = fresh ? 'fresh' : 'upgrade'
+const id = 'com.lockit.accountability.qa.rc' + cycle + caseName
+const exe = join(process.env.LOCALAPPDATA, folder, 'lock-it-' + cycle + '-' + caseName + '-qa.exe')
 const db = join(process.env.APPDATA, id, 'lock-it.sqlite3')
-const taskTitle = 'Synthetic 031 upgrade fixture'
+const taskTitle = cycle050 ? 'Synthetic 040 upgrade fixture' : 'Synthetic 031 upgrade fixture'
 const profile = 'Release acceptance QA'
 
 function inspect() {
@@ -33,7 +39,7 @@ assert(existsSync(exe), 'Install the matching QA installer before running the ha
 const resumeSeed = phase === 'seed' && process.argv.includes('--resume-seed')
 if (resumeSeed) {
   const seed = inspect()
-  assert.equal(seed.schema, 3)
+  assert.equal(seed.schema, baseSchema)
   assert.equal(seed.profile, profile)
   assert.deepEqual(seed.records, [], 'Resume is reserved for an incomplete QA onboarding with no fixture records.')
 } else if (phase !== 'upgrade') {
@@ -41,7 +47,7 @@ if (resumeSeed) {
 }
 const before = phase === 'upgrade' ? inspect() : null
 if (before) {
-  assert.equal(before.schema, 3)
+  assert.equal(before.schema, baseSchema)
   assert.equal(before.integrity, 'ok')
   assert.equal(before.profile, profile)
   assert(before.records.some(([kind]) => kind === 'tasks'))
@@ -76,7 +82,7 @@ try {
   const page = context.pages()[0] ?? await context.waitForEvent('page')
   await expect(page.getByRole('link', { name: 'Lock It ACCOUNTABILITY' })).toBeVisible({ timeout: 20000 })
   const desktopStatus = await page.evaluate(() => window.__TAURI_INTERNALS__.invoke('desktop_status'))
-  assert.equal(desktopStatus.version, phase === 'seed' ? '0.3.1' : '0.4.0')
+  assert.equal(desktopStatus.version, phase === 'seed' ? baseVersion : releaseVersion)
 
   if (!before && !resumeSeed) {
     const setup = page.getByRole('dialog', { name: 'Set up your workspace' })
@@ -103,7 +109,7 @@ try {
       assert.equal(after.integrity, 'ok')
       assert.equal(after.profile, before.profile)
       assert.deepEqual(after.records, before.records, 'Task and locked plan payloads changed during upgrade.')
-      console.log('PASS 0.3.1 to 0.4.0 NSIS upgrade preserved the fixture profile, task, and original locked plan.')
+      console.log('PASS ' + baseVersion + ' to ' + releaseVersion + ' NSIS upgrade preserved the fixture profile, task, and original locked plan.')
     }
     assert.equal(await page.evaluate(() => window.__TAURI_INTERNALS__.invoke('windows_login_launch')), true)
     await page.getByRole('link', { name: 'Intentions', exact: true }).click()
@@ -138,7 +144,7 @@ try {
 $history = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime]::History.GetHistory('${id}')
 @($history | Where-Object { $_.Content.GetXml() -match '${title}' }).Count`], { windowsHide: true, encoding: 'utf8' }).trim()
     await expect.poll(inHistory).toBe('1')
-    console.log('PASS 0.4.0 installed WebView2, Intentions, widget routing, and Windows toast history.')
+    console.log('PASS ' + releaseVersion + ' installed WebView2, Intentions, widget routing, and Windows toast history.')
   }
   void page.evaluate(() => window.__TAURI_INTERNALS__.invoke('quit_lock_it')).catch(() => undefined)
   const code = await Promise.race([exited, delay(12000, 'timeout', { ref: false })])
