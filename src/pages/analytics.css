@@ -1,0 +1,131 @@
+.analytics-stats {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr));
+}
+
+.analytics-range, .analytics-panel .panel-title {
+  flex-wrap: wrap;
+}
+
+.analytics-section {
+  margin-top: 15px;
+}
+
+.analytics-panel, .analytics-columns > *, .analytics-filters > *, .analytics-events summary span {
+  min-width: 0;
+}
+
+.analytics-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.analytics-data {
+  overflow-x: auto;
+  margin-block: 8px;
+}
+
+.analytics-data table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: .82rem;
+}
+
+.analytics-data caption {
+  text-align: left;
+  color: var(--muted);
+  padding-bottom: 6px;
+}
+
+.analytics-data th, .analytics-data td {
+  border-bottom: 1px solid var(--border);
+  padding: 8px 6px;
+  text-align: left;
+}
+
+.analytics-data tbody th {
+  font-weight: 500;
+}
+
+.analytics-events {
+  list-style: none;
+  padding: 0;
+  margin: 10px 0 0;
+}
+
+.analytics-events li {
+  border-bottom: 1px solid var(--border);
+}
+
+.analytics-events summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: start;
+  padding: 10px 2px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.analytics-events summary::before {
+  content: '›';
+  color: var(--muted);
+}
+
+.analytics-events details[open] summary::before {
+  transform: rotate(90deg);
+}
+
+.analytics-events :is(small, strong) {
+  display: block;
+}
+
+.analytics-events small, .analytics-event-details {
+  color: var(--muted);
+}
+
+.analytics-events b {
+  font: 600 .79rem var(--mono);
+  white-space: nowrap;
+}
+
+.analytics-event-details {
+  padding: 0 16px 10px;
+  font-size: .85rem;
+  overflow-wrap: anywhere;
+}
+
+.analytics-patterns {
+  display: grid;
+  gap: 6px;
+  margin-block: 12px;
+  overflow-wrap: anywhere;
+}
+
+.analytics-patterns ul {
+  margin: 0;
+  padding-left: 20px;
+}
+
+.analytics-recovery {
+  margin-bottom: 12px;
+}
+
+.analytics-recovery span {
+  gap: 8px;
+}
+
+.analytics-recovery b {
+  white-space: nowrap;
+}
+
+.stat-strip + .intent-overview {
+  margin-top: 15px;
+}
+
+:is(.analytics-panel, .analytics-heat, .analytics-report, .analytics-data, .analytics-range) :focus-visible,
+.analytics-data:focus-visible {
+  outline: 2px solid #a1baff;
+  outline-offset: -2px;
+}
