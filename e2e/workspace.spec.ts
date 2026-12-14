@@ -122,6 +122,7 @@ test('requires clarification, accepts a concrete response, and keeps the journal
   await page.getByRole('button', { name: 'Log hydration' }).click()
   await page.getByLabel('Volume (mL)').fill('500')
   await page.getByRole('button', { name: 'Save entry' }).click()
+  await expect(page.getByRole('dialog', { name: 'Wellness entry' })).toBeHidden()
   await page.reload()
   await expect(page.getByText('500 mL', { exact: true })).toBeVisible()
   await page.getByRole('link', { name: 'Friends', exact: true }).click()
