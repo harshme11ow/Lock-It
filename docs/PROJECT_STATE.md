@@ -2,6 +2,14 @@
 
 Audit date: December 12, 2026, Eastern time. This report distinguishes checked-out source, compiled artifacts, the installed app, GitHub publication, and the live backend. It is the project-planning baseline.
 
+## December 13 sync workstream acceptance
+
+The Sync worktree was checked at shared baseline `60042f0bc90a34ad52e3c79f98985d9982f88a80` before applying the 0.5.0 service changes on `workstream/harshypi-sync`. The desktop repository version is 0.4.0. The new Python service identifies itself as 0.5.0 with an exact three-file build fingerprint, schema 1, policy 1, and the Intentions capability. The December 12 installer, installed desktop and GitHub observations below are historical. This work produced no installer or publication and made no live HarshyPi observations.
+
+- **Verified on Windows with synthetic data.** TypeScript and ESLint passed. All 56 Vitest tests passed, including two independent IndexedDB clients using disposable Python/SQLite servers. Both the candidate and pinned legacy source `89097aa6be209c38b12aaab8a934a630456364c5` converged on core records. The legacy database also passed an in-place code upgrade and a code rollback with continued core exchange after a candidate Intentions write. All 12 Python HTTP tests and five Edge Playwright sync flows on port 4182 passed. Native Windows acceptance remains open.
+- **Recovery and retention.** Tests verified pre-write rejection of a cursor ahead of the restored tip, staged recovery with a new server identity and revoked credentials, reconciliation of a deletion, and resistance to stale resurrection. The v1 journal retains revisions, receipts and tombstones. The [protocol guide](SYNC_ARCHITECTURE.md) records prerequisites for any future compaction.
+- **Resource and rollout gates.** A 40-pair Windows loopback sample measured 24.75 ms median and 41.90 ms p95 per upload-and-pull pair. The SQLite database and backup were each 90,112 bytes. These figures describe a small synthetic workload. Remaining gates are two installed QA clients, a fresh HarshyPi resource and service audit, approved rollout, and verification of the next backup/export and restore. [Upgrade and recovery runbook](HOMELAB_DEPLOYMENT.md#upgrade-an-existing-deployment-after-approval)
+
 ## Consolidation update
 
 GitHub main and the clean original checkout now point to source **0.4.0** at `83c108bd46dcd6306d92c26daf68c63616fbd43e`. All 52 application paths from the audit are committed. The original audit observations below describe the preceding state. Integration merged the current public application source while preserving the audit, workflow, contracts, and tags. [Release provenance, verification and publication gates](RELEASE_0.4.0.md)

@@ -1,6 +1,7 @@
 import http.client
 import itertools
 import json
+import re
 import socket
 from pathlib import Path
 import subprocess
@@ -116,6 +117,46 @@ class SyncHTTPTest(unittest.TestCase):
         changed = dict(original, timestamp='2026-12-07T18:01:00.000Z')
         self.assertEqual(self.exchange(self.a, changed, status=409)['error'], 'operation_reused')
 
+    def test_health_reports_only_service_provenance_and_capabilities(self):
+        status, health = self.call('GET', '/api/v1/health')
+        self.assertEqual(status, 200)
+        self.assertEqual(health, dict(status='ok', schema=1, policy=1, version='0.5.0',
+                                      build=server.BUILD_ID, capabilities={'intentions': True}))
+        self.assertTrue(re.fullmatch('[0-9a-f]{64}', health['build']))
+        self.assertEqual(self.call('GET', '/api/v1/device')[0], 401)
+        self.assertEqual(self.call('GET', '/api/v1/device', self.b)[1]['intentions'],
+                         health['capabilities']['intentions'])
+
+    def test_interrupted_upload_and_lost_receipt(self):
+        original = self.op(self.a, task())
+        body = server.encoded(dict(schema=1, policy=1, scope='core', cursor=0,
+                                   operations=[original])).encode()
+        with socket.create_connection(('127.0.0.1', self.app.server_port), timeout=3) as client:
+            headers = ('POST /api/v1/exchange HTTP/1.0\r\nContent-Type: application/json\r\n'
+                       f'Authorization: Bearer {self.a["token"]}\r\nContent-Length: {len(body)}\r\n\r\n')
+            client.sendall(headers.encode() + body[:len(body) // 2])
+            client.shutdown(socket.SHUT_WR)
+            with http.client.HTTPResponse(client) as reply:
+                reply.begin()
+                self.assertEqual(reply.status, 400)
+                self.assertEqual(json.loads(reply.read()), {'error': 'invalid_length'})
+        self.assertEqual(self.exchange(self.b)['changes'], [])
+
+        # Consume the response headers, then simulate a client that cannot use the body.
+        connection = http.client.HTTPConnection('127.0.0.1', self.app.server_port, timeout=3)
+        try:
+            connection.request('POST', '/api/v1/exchange', body,
+                               {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + self.a['token']})
+            with connection.getresponse() as reply:
+                self.assertEqual(reply.status, 200)
+        finally:
+            connection.close()
+        accepted = self.exchange(self.b)['changes']
+        self.assertEqual(len(accepted), 1)
+        retry = self.exchange(self.a, original, original)
+        self.assertEqual(retry['changes'], accepted)
+        self.assertEqual(retry['receipts'], [dict(opId=original['opId'], status='accepted', record=accepted[0])] * 2)
+
     def test_owner_enrollment_is_isolated_idempotent_and_revocable(self):
         owner = 'workspace-owner@example.test'
         header = {'Tailscale-User-Login': owner, 'Content-Type': 'application/json'}
@@ -200,7 +241,15 @@ class SyncHTTPTest(unittest.TestCase):
                        notes='', amount=30, energy=2, sets=0, reps=0, resistance='')
         self.exchange(self.a, self.op(self.a, workout, kind='wellness', scope='workout'), scope='workout')
         self.exchange(self.a, self.op(self.a, None, 1, 'wellness', workout['id'], scope='workout'), scope='workout')
-        self.assertIsNone(self.exchange(self.b, scope='workout')['changes'][-1]['payload'])
+        self.stop()
+        self.start()
+        remote = self.exchange(self.b, scope='workout')['changes'][-1]
+        self.assertIsNone(remote['payload'])
+        for base in (0, 1, remote['revision']):
+            replay = self.exchange(self.b, self.op(self.b, workout, base, kind='wellness', scope='workout'),
+                                   scope='workout')
+            self.assertEqual(replay['receipts'][0]['status'], 'conflict')
+            self.assertEqual(replay['receipts'][0]['record'], remote)
         self.assertEqual({row['kind'] for row in self.exchange(self.b)['changes']}, {'tasks'})
 
     def test_locked_plans_and_penalty_events_have_one_canonical_identity(self):
@@ -238,14 +287,65 @@ class SyncHTTPTest(unittest.TestCase):
         self.exchange(self.a, self.op(self.a, task()))
         self.cli('revoke', self.a['deviceId'])
         self.assertEqual(self.call('GET', '/api/v1/device', self.a)[0], 401)
+        self.exchange(self.a, self.op(self.a, task()), status=401)
         self.assertEqual(len(self.exchange(self.b)['changes']), 1)
         path = self.db.parent / 'backups'
         for _ in range(3):
             server.backup(self.db, path, 2)
         backups = sorted(path.glob('*.sqlite3'))
         self.assertEqual(len(backups), 2)
-        with server.open_db(backups[-1]) as db:
+        with server.closing(server.open_db(backups[-1])) as db:
             self.assertEqual(db.execute('PRAGMA integrity_check').fetchone()[0], 'ok')
+            self.assertEqual(db.execute('SELECT count(*) FROM changes').fetchone()[0], 1)
+
+    def test_restore_behind_cursor_rejects_batch_and_stages_new_lineage(self):
+        item = task()
+        initial = self.op(self.a, item)
+        self.exchange(self.a, initial)
+        older = server.backup(self.db, self.db.parent / 'backup', 2)
+        removed = dict(item, deletedAt='2026-12-07T19:00:00.000Z')
+        current = self.exchange(self.a, self.op(self.a, removed, 1))
+        old_identity = self.call('GET', '/api/v1/device', self.b)[1]
+        self.cli('revoke', self.a['deviceId'])
+
+        # Probe the archived image directly. These pending writes could advance its
+        # sequence far enough to conceal the stale cursor if checked after application.
+        pending = [self.op(self.b, task()), self.op(self.b, task())]
+        with server.closing(server.open_db(older)) as db:
+            with self.assertRaises(server.HTTPError) as rejected:
+                server.exchange(db, self.b['deviceId'], dict(schema=1, policy=1, scope='core',
+                                cursor=current['cursor'], operations=pending))
+            self.assertEqual((rejected.exception.status, rejected.exception.code), (409, 'cursor_ahead'))
+            self.assertEqual(db.execute('SELECT count(*) FROM changes').fetchone()[0], 1)
+            self.assertEqual(db.execute('SELECT count(*) FROM receipts').fetchone()[0], 1)
+
+        # A same-lineage restore can no longer know about removed changes or later
+        # revocations. The staged candidate preserves the backup history and fences all old clients.
+        candidate = self.db.with_name('candidate.sqlite3')
+        original_bytes = older.read_bytes()
+        subprocess.check_call([sys.executable, '-IB', server.__file__, '--db', str(older),
+                               'stage-restore', str(candidate)], stdout=subprocess.DEVNULL)
+        self.assertEqual(older.read_bytes(), original_bytes)
+        with self.assertRaisesRegex(RuntimeError, 'must be absent'):
+            server.stage_restore(older, candidate)
+        self.stop()
+        live_fixture = self.db
+        self.db = candidate
+        self.start()
+        for device in (self.a, self.b):
+            self.exchange(device, *pending, cursor=current['cursor'], status=401)
+        replacement = self.cli('enroll', 'Replacement after review')
+        new_identity = self.call('GET', '/api/v1/device', replacement)[1]
+        self.assertNotEqual(old_identity['serverId'], new_identity['serverId'])
+        restored = self.exchange(replacement)
+        self.assertEqual(restored['changes'][0]['payload'], item)
+        self.assertEqual(restored['cursor'], 1)
+        reconciled = self.exchange(replacement, self.op(replacement, removed, 1), cursor=restored['cursor'])
+        self.assertEqual(reconciled['changes'][0]['payload'], removed)
+        self.assertEqual(self.exchange(replacement, self.op(replacement, item, 1))['receipts'][0]['status'], 'conflict')
+        with server.closing(server.open_db(live_fixture)) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM changes').fetchone()[0], 2)
+        with server.closing(server.open_db(older)) as db:
             self.assertEqual(db.execute('SELECT count(*) FROM changes').fetchone()[0], 1)
 
     def test_change_feed_paginates_without_replaying_a_change(self):
@@ -254,6 +354,9 @@ class SyncHTTPTest(unittest.TestCase):
         page = self.exchange(self.b)
         self.assertTrue(page['more'])
         next_page = self.exchange(self.b, cursor=page['cursor'])
+        self.stop()
+        self.start()
+        self.assertEqual(self.exchange(self.b, cursor=page['cursor']), next_page)
         self.assertFalse(next_page['more'])
         sequences = [row['sequence'] for row in itertools.chain(page['changes'], next_page['changes'])]
         self.assertEqual(sequences, list(range(1, server.BATCH + 5)))

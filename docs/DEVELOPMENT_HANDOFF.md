@@ -4,6 +4,14 @@ See [Project State](PROJECT_STATE.md) for the December 12 audit and [Multi-agent
 
 The 0.4.0 workspace update is documented below. Live HarshyPi observations date to December 7, 2026, Eastern time. Check the working tree and, for an authorized production task, the live service before making changes.
 
+## December 13 sync handoff
+
+Review `workstream/harshypi-sync` for the 0.5.0 service candidate. The patch stays within the Sync-owned Python service and tests. The health response adds operational provenance fields. Authenticated identity, exchange envelopes, the wire record schema, SQLite schema and policy versions remain compatible. Existing deployments use a code-only upgrade. An older backup requires a staged new server identity, revoked backed-up credentials and explicit reconciliation before any existing client rejoins. [Upgrade and restore runbook](HOMELAB_DEPLOYMENT.md#backup-restore-and-rollback)
+
+To reproduce the Windows matrix, set `LOCK_IT_TEST_PYTHON` and point `LOCK_IT_TEST_PI_SERVER` to `sync-server/server.py` in a disposable export of `89097aa6be209c38b12aaab8a934a630456364c5` that includes its companion schema files. Then run `npm.cmd run check` and `npm.cmd test`. Run `python -B sync-server/test_server.py -v` for HTTP protocol and restore checks. For the Sync browser suite set `LOCK_IT_E2E_PORT=4182` and `LOCK_IT_USE_EDGE=1`, then run `npm.cmd run test:e2e -- e2e/pi-sync.spec.ts --workers=2`. Use synthetic fixtures only.
+
+Integration still owns release acceptance on two installed QA identities. Before live Intentions opt-in, verify the actual deployed bundle, private routes, resource ceilings and backup/export schedule, and rehearse downgrade on a copy of the target database. Keep full journal history until Integration reviews a protocol for retention that preserves old clients, accepted receipts, and deletions.
+
 ## Where to resume
 
 1. Read [AGENTS.md](../AGENTS.md) and run `git status --short`. Commit `451ac16` contains the original synchronization implementation, `45d7fd4` adds deployment and backup integration, and `89097aa` adds first-launch automatic enrollment. The [Intent Reinforcement report](INTENT_REINFORCEMENT.md) covers 0.4.0.

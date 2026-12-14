@@ -93,9 +93,29 @@ The original HomeLab exporter is available as `homelab_backup.py.before-lockit` 
 
 To re-create this integration, stage `export_backup.py`, `lockit-sync-backup-export.service`, `enable-backup-export.sh` and `extend_homelab_archive.py`. Use the extension script to add the optional archive member and retain a copy of the original HomeLab exporter. Run the staged `enable-backup-export.sh` with sudo. Disabling the Lock It backup timer stops refreshes, and the HomeLab exporter automatically skips a stale snapshot.
 
-Back up before a schema change. To restore, verify the backup on a separate file. Stop only `lockit-sync.service`, archive the old database and its WAL and SHM files, then restore the verified copy as `/var/lib/lock-it/sync.sqlite3` owned by `lockit-sync` with mode `0600`. Start the service and test loopback. Review device revocations against the restored snapshot before reopening the route. If clients are ahead of the restored cursor, preserve their queues and review a new merge before reconnecting.
+### Restore an older backup
 
-To roll back, remove the mount created for Lock It, disable its units, and preserve the database and backups.
+1. Coordinate a Lock It maintenance window and take each client offline from sync. Preserve native SQLite snapshots including cursors, outbox operations and conflicts. The JSON export alone is insufficient. Preserve the current server database and any WAL/SHM files as a matched set, plus the current device revocations and service bundle. If a trustworthy current copy exists, recover and verify that copy first.
+2. On a disposable host or in a protected staging directory, use the reviewed candidate bundle to create a separate database. The destination must be fresh, with no SQLite sidecars. Use a local filesystem with room for an additional database copy.
+
+   ```sh
+   python3 -IB server.py --db /protected/archives/older.sqlite3 stage-restore /protected/staging/candidate.sqlite3
+   python3 -IB server.py --db /protected/staging/candidate.sqlite3 integrity
+   ```
+
+3. The staged copy retains the backup's revisions, receipts and tombstones. It has a new server identity and all backed-up credentials are revoked. Keep the candidate off the private route and start it on a separate loopback port with owner auto-enrollment disabled. Verify that old credentials fail, a newly enrolled disposable QA device sees the new identity, and cursor-zero pagination works. Keep automatic enrollment disabled during any real recovery until access has been reviewed.
+4. Compare the candidate with the most recent server archive and client snapshots. Reconcile changes missing from the backup, including post-backup tombstones, pending edits and locked plans, before enrolling existing clients. Records present only on a client can be queued as new uploads by merge preview. A deletion missing from the backup requires independent evidence and reconciliation, or the recovery must stay quarantined. Review revocations, optional scope consent and the preferred reminder device explicitly.
+5. After approval, pause the Lock It backup timer and confirm any Lock It backup or export run has finished. Stop only the dedicated sync service. Install the reconciled candidate with Lock It's normal owner and mode `0600`, without mixing it with the previous SQLite sidecars. Verify loopback first. Disconnect clients using the app's backup-backed disconnect, enroll with newly issued per-device credentials, and review each merge preview before confirming. Start with one controlled client, then verify a second client converges. Resume the timer and verify a restorable snapshot and export.
+6. If validation fails, keep clients offline and archive the candidate and its WAL/SHM as a matched set. Restore the pre-recovery database and matching service bundle only if that database is trustworthy, then check identities and reconcile any writes accepted by the candidate. Keep both histories until recovery is accepted.
+
+### Upgrade an existing deployment after approval
+
+1. Run the preflight above and record the current health response, three-file service bundle, Lock It unit state, private routes, existing timer results and disk headroom. Record main SQLite, WAL, backup and export sizes plus recent journal growth. The Pi needs room for the live database and WAL, a verified backup and any staged candidate. Use a temporary SQLite copy for integrity checks and load tests outside the daily backup window.
+2. Verify the candidate with both a clean disposable database and a copy of the deployed format. Compare `python3 -IB server.py --version` with the staged health response. WAL, request limits, worker limits and the existing systemd resource settings carry forward. On the Pi, check which CPU, I/O and memory controls are effective before relying on their ceilings. Compare latency, RSS, CPU, filesystem usage and backup duration with the preflight measurements. The Windows fixture runs are functional checks and do not establish capacity on the Pi.
+3. This candidate uses the existing SQLite schema and policy version 1. An ordinary code upgrade keeps the database and server identity. In the approved maintenance window, verify a fresh backup and preserve the current code bundle. Stage all three files together and restart only `lockit-sync.service` after replacing the bundle. Existing Lock It route, unit configuration, credentials, timers and other HomeLab services stay in place. Check service health from loopback and the existing private mount, compare the build fingerprint, and verify authenticated capability, two-client convergence, and the next backup/export.
+4. If the candidate fails, stop only the sync service and preserve the database with any new writes. Restore the previous three-file bundle and use the current database only if that older build was verified against the resulting data on an isolated copy. Verify downgrade with Intentions records before enabling live opt-in. If compatibility cannot be established, keep the service unavailable for review and use the separate older-backup recovery procedure only after reconciliation and approval.
+
+To remove the original installation, remove the mount created for Lock It, disable its units, and preserve the database and backups.
 
 ```sh
 sudo tailscale serve --https=8443 --set-path=/lock-it http://127.0.0.1:8789 off
