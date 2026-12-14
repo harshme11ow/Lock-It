@@ -28,20 +28,63 @@ const toneFeedback: Record<Coach['tone'], string> = {
   Blunt: 'The next action is clear. Put it into practice.',
   Analytical: 'Review the outcome and the next action at your next check-in.',
 }
-const filler = /^(?:yes|no|yep|yeah|ok|okay|done|completed|nothing|n\/a|stuff|maybe|idk|later|fine|good|i did it|worked on it|i studied|not sure|try harder|do it|do better|i will|same as before)[.!?\s]*$/i
+const filler = /^(?:yes|no|yep|yeah|ok|okay|done|completed|nothing|n\/a|stuff|maybe|idk|later|fine|good|i did it|worked on it|i studied|not sure|try harder|do it|do better|i will|same as before|some progress|made progress|did some work|got busy|too busy|had no time|ran out of time|things came up|something came up|it went well|all good|almost done|working on it|i got distracted|busy today)$/i
 const tokens = (text: string) => text.match(/[\p{L}\p{N}]+/gu) ?? []
+const normalize = (text: string) => text.trim().toLowerCase().replace(/[.!?]+$/, '').trim()
 function specific(text: string) {
-  const detail = text.trim().replace(/^(?:yes|yeah|yep|okay)[,.!\s]+/i, '')
-  return !filler.test(detail) && tokens(detail).length >= 2
+  const detail = normalize(text).replace(/^(?:yes|yeah|yep|okay)[,.!\s]+/, '')
+  return !filler.test(detail) && new Set(tokens(detail)).size >= 2 && /\p{L}/u.test(detail)
 }
-const actionable = (text: string) => specific(text) && !/^(try harder|do better|work harder|try again|finish it|keep going|work on it|do more)[.!?\s]*$/i.test(text.trim())
+const genericAction = /^(?:try(?: again| harder)?|do (?:better|more)|work (?:harder|on (?:it|this|the task))|(?:finish|start|continue|complete|do|get back to) (?:it|this|that|the task)|keep going|be more productive|get it done|take it from there)$/i
+const timingOnly = /^(?:(?:at|in|by|after)\s+.+|(?:today|tomorrow|tonight)(?:\s+(?:(?:at|by|after)\s+.+|morning|afternoon|evening))?)$/i
+const obstacleStatement = /^(?:(?:because|due to)\b|(?:i|we)\s+(?:can't|cannot|couldn't|was|were)\b|(?:the|my|our)\s+.+?\s+(?:was|were|is|are|failed|broke|crashed|denied|blocked)\b)/i
+
+function actionable(text: string) {
+  const action = normalize(text)
+    .replace(/^i(?:'ll| will| am going to)\s+/i, '')
+    .replace(/^try to\s+/i, '')
+    .replace(/\s+(?:later|soon|today|tomorrow|tonight|(?:at|by)\s+\d[\d: ]*(?:am|pm)?)$/i, '')
+  return specific(action) && !genericAction.test(action) && !obstacleStatement.test(action) && !timingOnly.test(normalize(text))
+}
+
+const clarificationByTone: Record<Coach['tone'], string> = {
+  Encouraging: 'One concrete detail will make your progress easier to see.',
+  'Gentle Coach': 'Take your time and start with one detail you remember.',
+  Professional: 'Add the missing detail to complete this update.',
+  Direct: 'Answer the next question with a concrete detail.',
+  'Tough Love': 'Pick one detail you can stand behind and name it.',
+  Blunt: 'Give one concrete detail.',
+  Analytical: 'Separate the recorded facts from what still needs clarification.',
+}
+
+const nextPlanByIntensity = [
+  'Start when you’re ready at the time you chose.',
+  'If it helps, set a reminder for your next step.',
+  'Use the start time you recorded.',
+  'Check your calendar for the time you selected.',
+  'Check the time you selected and choose a backup window if it slips.',
+]
+
+export function recoveryGuidance(obstacle: string) {
+  if (/\b(?:access denied|denied access|permission|locked out)\b/i.test(obstacle)) {
+    return 'If access is still blocked, identify who can grant it and prepare the part you can work on offline.'
+  }
+  if (/\b(?:overtime|ran (?:late|long)|overran|time conflict|overlap)\b/i.test(obstacle)) {
+    return 'If the time conflict persists, pick one piece you can finish in a short free block and decide what can wait.'
+  }
+  if (/\b(?:waiting (?:for|on)|dependent on|arrives)\b/i.test(obstacle)) {
+    return 'While you wait for the dependency, prepare what you need for the first step after it arrives.'
+  }
+  return 'If the obstacle persists, choose a smaller step you can do independently.'
+}
 
 export function evaluateRules(answers: Answers, coach: Coach): Feedback {
   const questions = responseQuestions[answers.outcome]
   const timeframeNeeded = answers.outcome !== 'Completed'
   const dimensions = {
     specificity: specific(answers.detail), relevance: specific(answers.detail),
-    concreteOutcome: specific(answers.result) || (answers.outcome === 'Missed' && /^(nothing|none|n\/a)[.!\s]*$/i.test(answers.result)),
+    concreteOutcome: (specific(answers.result) && normalize(answers.result) !== normalize(answers.detail))
+      || (answers.outcome === 'Missed' && /^(nothing|none|n\/a)[.!\s]*$/i.test(answers.result.trim())),
     actionableNextStep: actionable(answers.next),
   }
   const missing = [
@@ -52,8 +95,8 @@ export function evaluateRules(answers: Answers, coach: Coach): Feedback {
   ]
   return {
     assessment: missing.length ? 'clarify' : 'sufficient', dimensions, missingInformation: missing,
-    feedback: missing.length ? (coach.intensity < 3 ? 'Add one detail to make this update useful to you.' : 'One or more details need clarification.')
-      : toneFeedback[coach.tone] + (coach.intensity >= 4 && answers.outcome !== 'Completed' ? ' Check your calendar for the time you selected.' : ''),
+    feedback: missing.length ? clarificationByTone[coach.tone]
+      : [toneFeedback[coach.tone], timeframeNeeded ? nextPlanByIntensity[coach.intensity - 1] : ''].filter(Boolean).join(' '),
     followUpQuestion: missing[0] ?? null, suggestedNextAction: answers.next.slice(0, 300), needsClarification: missing.length > 0,
   }
 }
