@@ -2,6 +2,12 @@
 
 Audit date: December 12, 2026, Eastern time. This report distinguishes checked-out source, compiled artifacts, the installed app, GitHub publication, and the live backend. It is the project-planning baseline.
 
+## December 13 v0.5.0 publication and desktop rollout
+
+- GitHub published [v0.5.0](https://github.com/harshme11ow/Lock-It/releases/tag/v0.5.0) on December 13 at 11:32 p.m. Eastern. The tag resolves to installer source `75ffbbedc1c3c6739bc6e2327d834b3b84c42fcb`. Main was fast-forwarded to the integrated release and provenance record. GitHub reported the same SHA-256 for the uploaded x64 NSIS installer as the staged build below.
+- The personal Windows installation was upgraded from 0.3.1 to 0.5.0 after verifying a local schema-3 SQLite recovery snapshot outside Git. Windows registered 0.5.0, the app opened a responsive window, and the upgraded database passed SQLite integrity at schema 4.
+- The private HarshyPi health endpoint still responded with schema 1 and the legacy health payload. SSH authentication was unavailable for the deployment preflight, so the live service and database were left in place. An authenticated session and the documented maintenance preflight are required before rollout.
+
 ## December 13 v0.5.0 integration
 
 The three workstream checkouts were clean and shared baseline `60042f0bc90a34ad52e3c79f98985d9982f88a80`, preserved locally at `recovery/v0.5.0-pre-integration`. Integration reviewed and merged Sync (`203d00b` → `8dc1771`), AI (`757cc02` → `8e8d93d`), and Analytics (`7958c49`, `c3bdffb` → `6be19e2`). Both handoff sections were retained when resolving the documentation conflict. No persisted model, store, scoring policy, SQLite migration, or authenticated exchange contract changed.
